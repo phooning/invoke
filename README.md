@@ -1,6 +1,10 @@
 # Invoke
 
-Invoke is a native macOS application launcher and keyboard-driven file browser. Exact application matches come first in ordinary search. Typing `finder` selects the system's Finder.app ahead of headers, folders, and indexed documents.
+Invoke is a high-performance, native macOS application launcher and keyboard-driven file browser. It's the most lightweight alternative for Spotlight, favoring speed, memory optimizations, and native libraries.
+
+Exact application matches come first in ordinary search. Typing `finder` selects the system's Finder.app ahead of headers, folders, and indexed documents.
+
+<img width="1239" height="502" alt="Screenshot 2026-12-21 at 07 49 34" src="https://github.com/user-attachments/assets/6eaf82a8-a6e6-4737-87fb-6bfae63b4481" />
 
 ## Build and run
 

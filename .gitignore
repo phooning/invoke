@@ -1,4 +1,41 @@
-.build/
+# Xcode and Swift build products and caches
+/build/
+/.build/
 DerivedData/
+*.noindex/
+*.app/
+*.dSYM/
+*.dSYM.zip
+*.xcarchive/
+*.ipa
+
+# Xcode user settings
+xcuserdata/
 *.xcuserstate
-**/xcuserdata/
+*.xcuserdatad/
+
+# Build logs and local diagnostics
+*.xcresult/
+*.xcactivitylog
+*.xcdiagnostics
+*.log
+*.ips
+*.crash
+*.trace/
+*.profraw
+*.profdata
+
+# Local credentials and signing exports
+.env
+.env.*
+!.env.example
+!.env.template
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.key
+*.pem
+
+# macOS metadata
+.DS_Store

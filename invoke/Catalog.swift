@@ -6,14 +6,49 @@ import os
 enum ApplicationCatalog {
     static let systemFinder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
 
+    // The rest of CoreServices holds agents, placeholders, and helpers. Apple keeps the
+    // utilities people open in its Applications folder, and Finder is added by name.
     static var roots: [URL] {
-        ["/System/Applications", "/System/Library/CoreServices", "/Applications",
+        ["/System/Applications", "/System/Library/CoreServices/Applications", "/Applications",
          NSHomeDirectory() + "/Applications"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    enum Exclusion: String {
+        case unreadable = "not a readable application bundle"
+        case noExecutable = "its executable is missing"
+        case backgroundOnly = "it declares that it never shows an interface"
+    }
+
+    // Bundle remembers the first metadata it reads until the process exits. An application
+    // caught halfway through an install or replaced by an update would keep the old answer.
+    static func metadata(_ url: URL) -> [String: Any] {
+        CFBundleCopyInfoDictionaryInDirectory(url as CFURL) as? [String: Any] ?? [:]
+    }
+
+    // Menu bar utilities are ordinary applications here. Some, such as OneDrive, declare
+    // themselves both background-only and an agent, so only the first without the second counts.
+    static func exclusion(_ info: [String: Any], at url: URL) -> Exclusion? {
+        if info.isEmpty { return .unreadable }
+        func flag(_ key: String) -> Bool {
+            (info[key] as? NSNumber)?.boolValue ?? (info[key] as? NSString)?.boolValue ?? false
+        }
+        if let executable = info["CFBundleExecutable"] as? String,
+           !FileManager.default.fileExists(atPath: url.path + "/Contents/MacOS/" + executable),
+           Bundle(url: url)?.executableURL == nil { return .noExecutable } // Bundle knows the other layouts.
+        return flag("LSBackgroundOnly") && !flag("LSUIElement") ? .backgroundOnly : nil
+    }
+
+    // Other names the bundle gives itself. System Settings lists "Settings" and "System
+    // Preferences". An entry can also be a key such as ALTERNATE_NAME_1 for a localized name.
+    private static func alternateNames(_ info: [String: Any], _ bundle: Bundle?) -> [String] {
+        (info["CFBundleAlternateNames"] as? [String] ?? []).flatMap {
+            [$0, bundle?.localizedString(forKey: $0, value: nil, table: "InfoPlist") ?? $0]
+        }.filter { !$0.contains("_") }
     }
 
     // What became of one bundle. Only the diagnostic tool asks for these.
     struct Candidate {
-        enum Outcome: Equatable { case published, merged(into: String), unreadable }
+        enum Outcome: Equatable { case published, merged(into: String), excluded(Exclusion) }
         let entry: String
         let resolved: String
         var identifier: String?
@@ -22,61 +57,63 @@ enum ApplicationCatalog {
 
     static func discover(roots: [URL] = roots, finder: URL? = systemFinder, token: Cancellation,
                          observe: ((Candidate) -> Void)? = nil) -> [SearchResult] {
-        let keys: Set<URLResourceKey> = [.isAliasFileKey, .isSymbolicLinkKey, .isDirectoryKey]
+        let keys: Set<URLResourceKey> = [.isAliasFileKey, .isSymbolicLinkKey, .isDirectoryKey, .isHiddenKey]
         var records: [String: SearchResult] = [:]
 
-        func add(_ url: URL, from entry: URL, alternate: String?, priority: Int) {
-            func note(_ outcome: Candidate.Outcome, _ identifier: String? = nil) {
-                observe?(Candidate(entry: entry.path, resolved: url.path, identifier: identifier, outcome: outcome))
+        func add(_ target: URL, from entry: URL, alternate: String?, priority: Int) {
+            // A system volume path means nothing to a person and Finder hides it. Keep the link.
+            let url = target.path.hasPrefix("/System/Volumes/") ? entry : target
+            let info = metadata(target)
+            let identifier = info["CFBundleIdentifier"] as? String
+            func note(_ outcome: Candidate.Outcome) {
+                observe?(Candidate(entry: entry.path, resolved: target.path, identifier: identifier, outcome: outcome))
             }
-            guard let bundle = Bundle(url: url), let dictionary = bundle.infoDictionary else { return note(.unreadable) }
-            let fileName = url.deletingPathExtension().lastPathComponent
-            let localized = bundle.localizedInfoDictionary
-            let names = [localized?["CFBundleDisplayName"] as? String, localized?["CFBundleName"] as? String,
-                         dictionary["CFBundleDisplayName"] as? String, dictionary["CFBundleName"] as? String,
-                         fileName, alternate, bundle.bundleIdentifier].compactMap { $0 }
+            if let reason = exclusion(info, at: target) { return note(.excluded(reason)) }
+            let fileName = target.deletingPathExtension().lastPathComponent
+            let bundle = Bundle(url: target)
+            let localized = bundle?.localizedInfoDictionary
+            let names = ([localized?["CFBundleDisplayName"] as? String, localized?["CFBundleName"] as? String,
+                          info["CFBundleDisplayName"] as? String, info["CFBundleName"] as? String,
+                          fileName, alternate].compactMap { $0 } + alternateNames(info, bundle))
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             let name = names.first ?? fileName
-            let key = bundle.bundleIdentifier?.lowercased() ?? url.path
+            let key = identifier?.lowercased() ?? url.path
             var result = SearchResult(name: name, detail: url.path, kind: .application, url: url,
-                                      names: Array(Set(names)).sorted(), locationPriority: priority)
+                                      names: Array(Set(names)).sorted(), identifier: identifier, locationPriority: priority)
             if var prior = records[key] {
                 let combined = Array(Set(prior.names + result.names)).sorted()
                 if (prior.locationPriority, prior.detail) <= (priority, url.path) {
                     prior.names = combined
                     records[key] = prior
-                    return note(.merged(into: prior.detail), bundle.bundleIdentifier)
+                    return note(.merged(into: prior.detail))
                 }
                 result.names = combined
             }
             records[key] = result
-            note(.published, bundle.bundleIdentifier)
+            note(.published)
         }
 
         if let finder { add(finder, from: finder, alternate: "Finder", priority: 0) }
         for (index, root) in roots.enumerated() {
             guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-                                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+                                                             options: [.skipsPackageDescendants]) else { continue }
             for case let item as URL in items {
                 if token.isCancelled { return [] }
-                if item.pathExtension.lowercased() == "app" {
-                    items.skipDescendants()
-                    let target = item.resolvingSymlinksInPath()
-                    if (try? item.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true,
-                       let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
-                       resolved.pathExtension.lowercased() == "app" {
-                        add(resolved, from: item, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
-                    } else {
-                        add(target, from: item, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
-                    }
-                } else if (try? item.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true,
-                          let target = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
-                          target.pathExtension.lowercased() == "app" {
-                    add(target, from: item, alternate: item.lastPathComponent, priority: index + 1)
-                } else if (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                    let target = item.resolvingSymlinksInPath()
-                    if target.pathExtension.lowercased() == "app" { add(target, from: item, alternate: item.lastPathComponent, priority: index + 1) }
-                }
+                let values = try? item.resourceValues(forKeys: keys)
+                let named = item.pathExtension.lowercased() == "app"
+                let link = values?.isSymbolicLink == true
+                // macOS installs Safari on a separate system volume and leaves a link flagged
+                // hidden in /Applications. Other hidden items are hidden on purpose.
+                let hidden = values?.isHidden == true && !(named && link && !item.lastPathComponent.hasPrefix("."))
+                if (named || hidden) && values?.isDirectory == true { items.skipDescendants() }
+                guard !hidden, named || link || values?.isAliasFile == true else { continue }
+                var target = item.resolvingSymlinksInPath()
+                if values?.isAliasFile == true,
+                   let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
+                   resolved.pathExtension.lowercased() == "app" { target = resolved.resolvingSymlinksInPath() }
+                guard target.pathExtension.lowercased() == "app" else { continue }
+                add(target, from: item, alternate: named ? item.deletingPathExtension().lastPathComponent : item.lastPathComponent,
+                    priority: index + 1)
             }
         }
         return records.values.sorted { $0.detail < $1.detail }

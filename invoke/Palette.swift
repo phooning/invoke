@@ -341,7 +341,8 @@ import UniformTypeIdentifiers
             var images: [String: NSImage] = [:]
             for row in missing {
                 if token.isCancelled { return }
-                if let url = row.url { images[row.id] = Self.thumbnail(url.path) }
+                // The icon of a linked application would carry an alias badge.
+                if let url = row.url { images[row.id] = Self.thumbnail(row.kind == .application ? url.resolvingSymlinksInPath().path : url.path) }
             }
             DispatchQueue.main.async { [weak self, images] in
                 guard let self, self.isVisible, !token.isCancelled else { return }

@@ -20,7 +20,7 @@ import AppKit
         switch outcome {
         case .published: "published"
         case .merged(let path): "merged into \(short(path)), which has the same identifier"
-        case .unreadable: "excluded: unreadable bundle"
+        case .excluded(let reason): "excluded: \(reason.rawValue)"
         }
     }
 
@@ -35,8 +35,7 @@ import AppKit
         guard let identifier = byPath ? Bundle(url: resolved[0])?.bundleIdentifier : target else { print("No bundle identifier"); return }
         print("Identifier: \(identifier)")
         for url in resolved {
-            let executable = Bundle(url: url)?.executableURL
-            print("Executable: \(executable.map { FileManager.default.isExecutableFile(atPath: $0.path) } == true ? "present" : "missing")")
+            print("Classification: " + (ApplicationCatalog.exclusion(ApplicationCatalog.metadata(url), at: url)?.rawValue ?? "an application"))
             print("Application folder: \(ApplicationCatalog.roots.first { url.path.hasPrefix($0.path + "/") }.map { short($0.path) } ?? "none, so only a link in one can publish it")")
         }
         let found = candidates.filter { $0.identifier?.lowercased() == identifier.lowercased() }
@@ -45,7 +44,7 @@ import AppKit
             print("Discovery: \(short(candidate.entry))" + (candidate.entry == candidate.resolved ? "" : " → \(short(candidate.resolved))"))
             print("Outcome: \(describe(candidate.outcome))")
         }
-        for entry in catalog where entry.names.contains(where: { $0.lowercased() == identifier.lowercased() }) {
+        for entry in catalog where entry.identifier?.lowercased() == identifier.lowercased() {
             print("Catalog: \(entry.name) at \(short(entry.detail)), location \(entry.locationPriority)")
             print("Names: \(entry.names.joined(separator: ", "))")
         }
@@ -120,7 +119,7 @@ import AppKit
         _ = await record("finder", on: controller, cold: true)
         for (query, identifier) in HostCorpus.queries + HostCorpus.deferred.map({ ($0, "") }) {
             func correct(_ row: SearchResult?) -> Bool {
-                row?.kind == .application && row?.names.contains { $0.lowercased() == identifier.lowercased() } == true
+                row?.identifier?.lowercased() == identifier.lowercased()
             }
             let steps = await record(query, on: controller, cold: false)
             let first = steps.first { $0.publication.results?.isEmpty == false }

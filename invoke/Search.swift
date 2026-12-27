@@ -60,6 +60,7 @@ struct SearchResult: Sendable, Equatable {
     var badge: String? = nil   // Short trailing value such as a size or folder.
     var line: Int? = nil
     var names: [String] = []
+    var identifier: String? = nil // Bundle identifier. Findable, but not a name.
     var locationPriority = 0
 
     var id: String {
@@ -109,14 +110,16 @@ enum Ranking {
     }
 
     private static func names(_ result: SearchResult) -> [String] {
-        [result.name] + result.names.filter { $0 != result.name }
+        [result.name] + result.names.filter { $0 != result.name } + (result.identifier.map { [$0] } ?? [])
     }
 
     private static func match(_ result: SearchResult, needle: String) -> Match? {
-        names(result).enumerated().compactMap { index, name in
-            score(name, needle: needle, kind: result.kind).map {
-                Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1), field: index)
-            }
+        let names = names(result)
+        return names.enumerated().compactMap { index, name in
+            guard let found = score(name, needle: needle, kind: result.kind) else { return nil }
+            // "dev" is not a prefix of Zed because its identifier is dev.zed.Zed.
+            let technical = found.tier == 1 && index == names.count - 1 && result.identifier != nil
+            return Match(tier: technical ? 3 : found.tier, cost: found.cost + (index == 0 ? 0 : 1), field: index)
         }.min()
     }
 
@@ -167,6 +170,8 @@ enum Ranking {
         if initials.count > 1, fold(initials).hasPrefix(needle) {
             return Match(tier: app ? 3 : 5, cost: 30)
         }
+        // Weaker than any filename match, so a typo only decides when nothing fits as typed.
+        if app, transposed(name, needle) { return Match(tier: 6, cost: 40) }
         var pending = needle[...]
         var position = 0
         var start: Int?
@@ -183,6 +188,20 @@ enum Ranking {
             position += 1
         }
         return nil
+    }
+
+    // One pair of neighbouring letters typed in the wrong order, as in "safrai".
+    private static func transposed(_ name: String, _ needle: String) -> Bool {
+        guard needle.utf8.count >= 4 else { return false }
+        var typed = needle.utf8.makeIterator(), actual = name.utf8.makeIterator()
+        var swapped = false
+        while let letter = typed.next() {
+            guard let expected = actual.next() else { return false }
+            if letter == expected { continue }
+            guard !swapped, typed.next() == expected, actual.next() == letter else { return false }
+            swapped = true
+        }
+        return swapped
     }
 
     static func ordered(_ results: [SearchResult], limit: Int = 60) -> [SearchResult] {

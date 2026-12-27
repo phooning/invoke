@@ -50,6 +50,14 @@ struct SearchSettings: Sendable {
         "\(applications.count) applications cached • Catalog watching \(watcher?.mode ?? "unavailable")"
     }
 
+    // Row counts and progress by provider, for the diagnostic tool.
+    var providerStatus: String {
+        [Source.applications, .indexed, .files].compactMap { source in
+            guard pending.contains(source) || rows[source] != nil else { return nil }
+            return "\(source.rawValue)=\(rows[source].map { String($0.count) } ?? "none")\(pending.contains(source) ? " (running)" : "")"
+        }.joined(separator: " ")
+    }
+
     func start() {
         watcher = CatalogWatcher(roots: ApplicationCatalog.roots) { [weak self] in self?.refreshApplications() }
         refreshApplications()

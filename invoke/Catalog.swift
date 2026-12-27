@@ -11,12 +11,25 @@ enum ApplicationCatalog {
          NSHomeDirectory() + "/Applications"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    static func discover(roots: [URL] = roots, finder: URL? = systemFinder, token: Cancellation) -> [SearchResult] {
+    // What became of one bundle. Only the diagnostic tool asks for these.
+    struct Candidate {
+        enum Outcome: Equatable { case published, merged(into: String), unreadable }
+        let entry: String
+        let resolved: String
+        var identifier: String?
+        let outcome: Outcome
+    }
+
+    static func discover(roots: [URL] = roots, finder: URL? = systemFinder, token: Cancellation,
+                         observe: ((Candidate) -> Void)? = nil) -> [SearchResult] {
         let keys: Set<URLResourceKey> = [.isAliasFileKey, .isSymbolicLinkKey, .isDirectoryKey]
         var records: [String: SearchResult] = [:]
 
-        func add(_ url: URL, alternate: String?, priority: Int) {
-            guard let bundle = Bundle(url: url), let dictionary = bundle.infoDictionary else { return }
+        func add(_ url: URL, from entry: URL, alternate: String?, priority: Int) {
+            func note(_ outcome: Candidate.Outcome, _ identifier: String? = nil) {
+                observe?(Candidate(entry: entry.path, resolved: url.path, identifier: identifier, outcome: outcome))
+            }
+            guard let bundle = Bundle(url: url), let dictionary = bundle.infoDictionary else { return note(.unreadable) }
             let fileName = url.deletingPathExtension().lastPathComponent
             let localized = bundle.localizedInfoDictionary
             let names = [localized?["CFBundleDisplayName"] as? String, localized?["CFBundleName"] as? String,
@@ -32,14 +45,15 @@ enum ApplicationCatalog {
                 if (prior.locationPriority, prior.detail) <= (priority, url.path) {
                     prior.names = combined
                     records[key] = prior
-                    return
+                    return note(.merged(into: prior.detail), bundle.bundleIdentifier)
                 }
                 result.names = combined
             }
             records[key] = result
+            note(.published, bundle.bundleIdentifier)
         }
 
-        if let finder { add(finder, alternate: "Finder", priority: 0) }
+        if let finder { add(finder, from: finder, alternate: "Finder", priority: 0) }
         for (index, root) in roots.enumerated() {
             guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
                                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
@@ -51,17 +65,17 @@ enum ApplicationCatalog {
                     if (try? item.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true,
                        let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
                        resolved.pathExtension.lowercased() == "app" {
-                        add(resolved, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
+                        add(resolved, from: item, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
                     } else {
-                        add(target, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
+                        add(target, from: item, alternate: item.deletingPathExtension().lastPathComponent, priority: index + 1)
                     }
                 } else if (try? item.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true,
                           let target = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
                           target.pathExtension.lowercased() == "app" {
-                    add(target, alternate: item.lastPathComponent, priority: index + 1)
+                    add(target, from: item, alternate: item.lastPathComponent, priority: index + 1)
                 } else if (try? item.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
                     let target = item.resolvingSymlinksInPath()
-                    if target.pathExtension.lowercased() == "app" { add(target, alternate: item.lastPathComponent, priority: index + 1) }
+                    if target.pathExtension.lowercased() == "app" { add(target, from: item, alternate: item.lastPathComponent, priority: index + 1) }
                 }
             }
         }

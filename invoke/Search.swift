@@ -96,17 +96,28 @@ enum Ranking {
         let needle = fold(text)
         guard !needle.isEmpty else { return [] }
         let ranked = results.compactMap { result -> (SearchResult, Rank)? in
-            let names = [result.name] + result.names.filter { $0 != result.name }
-            let scores = names.enumerated().compactMap { index, name in
-                score(name, needle: needle, kind: result.kind).map {
-                    Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1))
-                }
-            }
-            guard let best = scores.min() else { return nil }
+            guard let best = match(result, needle: needle) else { return nil }
             return (result, Rank(tier: best.tier, cost: best.cost,
                                  location: result.locationPriority, name: fold(result.name), id: result.id))
         }.sorted { $0.1 < $1.1 }
         return unique(ranked.map(\.0), limit: limit)
+    }
+
+    // The match that places a result, for the diagnostic tool. `ranked` uses the same one.
+    static func explain(_ result: SearchResult, for text: String) -> (name: String, tier: Int, cost: Int)? {
+        match(result, needle: fold(text)).map { (names(result)[$0.field], $0.tier, $0.cost) }
+    }
+
+    private static func names(_ result: SearchResult) -> [String] {
+        [result.name] + result.names.filter { $0 != result.name }
+    }
+
+    private static func match(_ result: SearchResult, needle: String) -> Match? {
+        names(result).enumerated().compactMap { index, name in
+            score(name, needle: needle, kind: result.kind).map {
+                Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1), field: index)
+            }
+        }.min()
     }
 
     private struct Rank: Comparable {
@@ -124,9 +135,10 @@ enum Ranking {
     private struct Match: Comparable {
         let tier: Int
         let cost: Int
+        var field = 0 // Position in `names`.
 
         static func < (lhs: Self, rhs: Self) -> Bool {
-            (lhs.tier, lhs.cost) < (rhs.tier, rhs.cost)
+            (lhs.tier, lhs.cost, lhs.field) < (rhs.tier, rhs.cost, rhs.field)
         }
     }
 

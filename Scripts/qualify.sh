@@ -55,6 +55,10 @@ case "${1:-}" in
         compile qualify "${core[@]}" invoke/HotKey.swift Tests/Support.swift Tests/Qualification.swift \
             Tests/InteractionTests.swift Tests/PublicationTests.swift Tests/FileActionTests.swift
         exec "$output/qualify" "$@" ;;
+    --explain)
+        # Explains one query, or one application, on this Mac. Prints local paths and stores nothing.
+        compile explain "${core[@]}" Tests/Support.swift Tests/Corpus.swift Tests/Explain.swift
+        exec "$output/explain" "${@:2}" ;;
     --interface)
         # Shows the launcher panel. Keys stay inside the test process.
         compile presentation "${core[@]}" invoke/Palette.swift Tests/Presentation.swift &
@@ -74,5 +78,5 @@ case "${1:-}" in
         trap 'rm -rf "$fixture"' EXIT
         for index in $(seq 1 80); do echo "item $index" > "$fixture/item-$index.txt"; done
         INVOKE_DESKTOP_FIXTURE="$fixture" "$output/desktop" "$app" "${@:2}" ;;
-    *) echo "Usage: Scripts/qualify.sh [--stress|--soak|--indexed|--interface [--compile-only]|--signing [--adhoc]|--desktop [--compile-only|--soak N|--idle N]]" >&2; exit 2 ;;
+    *) echo "Usage: Scripts/qualify.sh [--stress|--soak|--indexed|--explain <query>|--explain --application <id>|--explain --corpus|--interface [--compile-only]|--signing [--adhoc]|--desktop [--compile-only|--soak N|--idle N]]" >&2; exit 2 ;;
 esac

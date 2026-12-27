@@ -4,7 +4,7 @@
 
 `Interaction` is a value type that owns the launcher's phase (hidden, browsing, actions, previewing, confirming), the keyboard focus, and whether Settings is open. Events go in and effects come out. `Palette` carries out the effects and makes no transition of its own. Each presentation has a session number, so late work from an earlier one is ignored.
 
-One nonactivating panel lives as long as the process. It takes the keyboard while the previous application stays active, so ordinary use requests no activation and has none to undo. Invoke activates itself only for Quick Look, file dialogs, and Settings.
+One nonactivating panel lives as long as the process. It takes the keyboard while the previous application stays active, so ordinary use requests no activation and has none to undo. Invoke activates itself only for Quick Look, file dialogs, and Settings. Handing the front back afterwards takes a moment. A panel reopened in that time takes the keyboard back from the application Invoke was returning to, and closes on any other loss.
 
 `ResultList` owns the rows, the selection, and whether the rows answer the current query. A new query keeps the old rows on screen but makes them unusable until its first answer. Rows are then rewritten in place. The table is never reloaded. A deliberate selection follows the item's identity. If that item leaves the results, nothing is selected, so Return cannot act on a substitute.
 

@@ -37,6 +37,8 @@ Two more defects surfaced along the way:
 
 **Trash confirmation.** On macOS 27.3, AppKit no longer made Cancel the default button, so Return did nothing. Cancel is the default again. This is unrelated to search, but the interface suite failed on it at baseline.
 
+**Reopening after a dialog.** A panel closed and reopened at once after a confirmation dialog no longer closes itself. This is an older focus defect that the interface suite exposed. See Tests.
+
 ## Before and after
 
 Position of the expected application on this Mac. All other expected queries were first both before and after.
@@ -60,21 +62,24 @@ The full record is in [before](Qualification/campaign-i-before.jsonl) and [after
 | Core | 75 passed | 106 passed |
 | Load | passed once, failed once | passed every time |
 | Spotlight index | passed | passed |
-| Live panel | 6 failures | 17 passed, 2 failed on the final code, from an older focus defect described below |
+| Live panel | 6 failures | 20 passed on the final code, in both runs |
 | Release and Debug builds | not built | succeed |
-| Desktop | not run | 11 passed on the final code |
-| Desktop soak, 60 s | not run | completed on the final code, 124 sessions and 1,188 edits |
+| Desktop | not run | 11 passed in 4 of 5 runs of the final code, 10 in the other |
+| Desktop soak, 60 s | not run | completed on the final code, 123 sessions and 1,177 edits |
 
 No assertion that existed before this campaign was changed. Putting five of the original defects back one at a time made the new tests fail each time.
 
 The live panel suite needs the keyboard focus, so using the Mac during a run makes it fail in varying places. Of five earlier runs after the Trash fix, one passed completely, and four failed while the Mac was in use. One of those crashed because a test helper asked an empty table for a row. The same crash was reproduced in isolation, and the helper was fixed. The next run, with the fixed helper and the Mac left alone, passed completely.
 
-**After the closure review, two checks failed every time:** 3,000 rapid edits, and icon loading. The panel had closed itself, so both saw no rows. The cause is in how the panel hands focus back, not in search:
+**After the closure review, two checks failed every time:** 3,000 rapid edits, and icon loading. The panel had closed itself, so both saw no rows. The cause was in how the panel hands focus back, not in search, and is now fixed:
 
 - A confirmation dialog brings Invoke to the front. Closing the panel afterwards returns the front to the previous application. If the panel opens again before that arrives, it loses the keyboard and closes.
-- Closing and reopening at once after a dialog did this in 8 of 8 tries with the final code and 8 of 8 with `b657b99`, with Finder in front. With 100 ms between them it never happened. Without a dialog, 1,000 toggles never did it.
+- Closing and reopening at once after a dialog did this in 8 of 8 tries after the closure review and 8 of 8 with `b657b99`, with Finder in front. With 100 ms between them it never happened. Without a dialog, 1,000 toggles never did it.
 - The code from before the closure review fails the same way under the same conditions, three runs of three. Why the earlier run passed was not established.
-- With a pause for the handover added in a scratch copy, the whole suite passed three times of three on the final code. The committed suite is unchanged and still fails, because the defect is real, although small.
+- The focus change arrives 20 to 30 ms after Invoke asks for it. If the panel has been open for less than half a second and loses the keyboard to the very application Invoke was returning to, it now takes the keyboard back. Any other loss closes it as before.
+- A new test reopens the panel after 0, 5, 20, and 50 ms, checks that typing works, and checks that a real focus loss still closes it. It fails on the old panel code. The suite passed with Finder in front and with a window application in front.
+
+**One desktop failure is unexplained.** In the first run after this fix, one shortcut press did not show the panel within a second. Eight further runs, four with the fix and four without, all passed. In the failed run Finder came to the front in the middle of the timing check, which did not happen in the three passing runs that were compared. The fix acts only after Invoke itself has been in front, and the system log shows that it had not been.
 
 ## Closure review
 
@@ -94,11 +99,11 @@ Each point was tested against the code as it stood after the desktop runs. The n
 
 **Blocked first discovery.** Discovery waits on the file system, which cannot be interrupted, so a second attempt would block too. Offering files, or only the folders read so far, could put a folder or a lesser application where the right one belongs. Neither was done. After three seconds, one timer shows "Applications are still loading. Use f to search files." It offers no rows, so Return does nothing. Path, `f`, and `rg` searches work, and ordinary queries recover when discovery finishes. This was tested with a controlled provider, not with a real unresponsive server.
 
-**Left alone.** CoreServices is still not scanned beyond Apple's `Applications` folder and Finder. Screen Saver, VoiceOver, Screen Time, and Software Update belong to the typed destinations of Campaign II. No memory work was done on the strength of one 38.9 MiB reading. The next soak settled at 38.1 MiB.
+**Left alone.** CoreServices is still not scanned beyond Apple's `Applications` folder and Finder. Screen Saver, VoiceOver, Screen Time, and Software Update belong to the typed destinations of Campaign II. No memory work was done on the strength of one 38.9 MiB reading. Later soaks settled at 38.1 and 38.5 MiB.
 
 **Cost.** Four alternating runs of the catalog and two of the load suite showed no slowdown against the code before the review: refresh p50 20.9 to 22.1 ms against 21.5 to 23.1 ms, and ranking p50 0.54 ms for both.
 
-The desktop suite and soak passed on the final code. The live panel suite is covered under Tests.
+The live panel and desktop suites were run after these changes. The results are under Tests.
 
 ## Performance
 
@@ -120,9 +125,9 @@ Baseline and candidate ran alternately on the same Mac.
 | Full app, idle CPU | 0.1% | 0.020% | 0.017% | 210 s, both at once |
 | Full app, idle memory | 30 MiB | 21.1 MiB | 19.7 MiB | 210 s, both at once |
 | Shortcut to panel on screen, p50 / p95 | 30 ms at p95 | not measured | 17.7 / 22.4 ms | 100 |
-| Full app, memory after heavy use | 40 MiB | not measured | 38.9 and 38.1 MiB | two 60 s soaks |
-| Full app, CPU during heavy use | | not measured | 27% and 29% | two 60 s soaks |
-| Full app, CPU after heavy use | 0.1% | not measured | 0.018% and 0.014% | 16 s each |
+| Full app, memory after heavy use | 40 MiB | not measured | 38.1 to 38.9 MiB | three 60 s soaks |
+| Full app, CPU during heavy use | | not measured | 27% to 29% | three 60 s soaks |
+| Full app, CPU after heavy use | 0.1% | not measured | 0.014% to 0.018% | 16 s each |
 
 - **The refresh is slower on purpose.** Fresh metadata costs about 14 ms. It runs in the background, and only after an application folder changes.
 - **Idle CPU is higher than the 0.0011% recorded in Phase II for both builds.** Almost all of it came from one 30-second window that cost both the same. A separate 330-second run of the new build measured 0.030% and 19.8 MiB.
@@ -130,7 +135,7 @@ Baseline and candidate ran alternately on the same Mac.
 - The 95th percentile for query to results is limited by the test's 2 ms polling interval.
 - The first baseline catalog load after a pause took up to 317 ms. System file caches were not controlled.
 - **The desktop figures have no paired baseline.** The baseline build was not run through the desktop suite. For comparison, Phase II recorded a shortcut p95 of 28.1 ms and 35 to 38 MiB after heavy use.
-- **Memory after heavy use is just above the Phase II range** and close to its limit, in both runs. It was read about 16 seconds after the soak ended, so later settling was not observed.
+- **Memory after heavy use is just above the Phase II range** and close to its limit, in all three runs. It was read about 16 seconds after the soak ended, so later settling was not observed.
 
 ## What has been verified
 
@@ -157,7 +162,6 @@ Scripts/qualify.sh --desktop --soak 60
 
 ## Known limits
 
-- **The panel can close itself** if it is closed and reopened within about a tenth of a second after a confirmation dialog. Only the Trash dialog was tested. Nothing is lost and the shortcut opens the panel again. This was so before the campaign.
 - **Some CoreServices items can no longer be launched by name**, until Campaign II. They include Screen Saver, VoiceOver, Screen Time, Installer, Certificate Assistant, and Software Update. They remain reachable by path. An alias in `~/Applications` brings one back.
 - While the catalog loads, ordinary queries show no files either. Path, `f`, and `rg` searches are unaffected. If an application folder, or a server that a link in one points to, stops responding before the first catalog has loaded, ordinary queries return nothing until it answers or Invoke restarts without it. The panel says so after three seconds. If it happens later, the last catalog stays in use and new applications are not noticed.
 - A visible weak match can be opened by Return before Spotlight has finished, as before. Only a Return pressed before any rows appear waits for the providers.
@@ -186,5 +190,5 @@ Campaign I needed no preparation for this beyond `identifier` on a result.
 
 ## Next
 
-1. Decide whether to fix the panel closing itself after a dialog, here or separately. The live panel suite passes only once it is fixed.
+1. Watch for the unexplained desktop failure described under Tests.
 2. Campaign II, including Screen Saver, VoiceOver, Screen Time, and Software Update as typed destinations.

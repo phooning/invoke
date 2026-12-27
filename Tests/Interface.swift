@@ -224,6 +224,35 @@ import QuickLookUI
             try verify(await until { panel.attachedSheet == nil && panel.isKeyWindow && panel.firstResponder === table })
             try require(FileManager.default.fileExists(atPath: file.path))
         }
+        await test("reopening at once after a dialog keeps the panel, and a real focus loss still closes it") {
+            let file = try fixture.file("dialogs/again.txt", text: "trash fixture")
+            for pause in [0, 5, 20, 50, 0] {
+                palette.dismiss()
+                try? await Task.sleep(for: .milliseconds(500)) // The previous application is in front again.
+                palette.show()
+                replace(file.path)
+                try verify(await until { table.numberOfRows == 1 && labels(0) == "again.txt" })
+                key(97, "\u{F709}"); key(51, "\u{7f}", .command)
+                try verify(await until { panel.attachedSheet != nil }, "no Trash sheet")
+                panel.endSheet(panel.attachedSheet!, returnCode: .alertFirstButtonReturn)
+                try verify(await until { panel.attachedSheet == nil && panel.isKeyWindow })
+                palette.toggle()
+                if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+                palette.toggle()
+                let closed = await until(0.6) { !palette.isVisible }
+                try require(!closed, "closed itself, reopened after \(pause) ms")
+                try require(panel.isKeyWindow && NSWorkspace.shared.frontmostApplication?.processIdentifier == front, "after \(pause) ms")
+                type("= 6 * 7")
+                try verify(await until { labels(0) == "42" })
+            }
+            let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.makeKeyAndOrderFront(nil)
+            try verify(await until { !palette.isVisible }, "stayed open without the keyboard")
+            other.close()
+            palette.show()
+            try verify(await until { panel.isKeyWindow })
+        }
         await test("a slow provider marks old rows and refuses to act on them") {
             replace(source + "item")
             try verify(await rows(40))

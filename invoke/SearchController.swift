@@ -32,6 +32,7 @@ struct SearchSettings: Sendable {
     private var watcher: CatalogWatcher?
     private var generation = SearchGeneration()
     private var applications: [SearchResult]? // Nil until the first discovery finishes.
+    private var catalog = SearchGeneration()  // Advances with every discovery that finishes.
     private var discovering = false
     private var catalogChanged = false        // Something changed while discovery was running.
     private var rows: [Source: [SearchResult]] = [:]
@@ -87,6 +88,7 @@ struct SearchSettings: Sendable {
                 guard let self, !token.isCancelled else { return }
                 self.discovering = false
                 self.applications = discovered
+                _ = self.catalog.advance()
                 // The query is the same, so its generation and a queued Return stay valid.
                 if self.active, case .launcher(let word) = self.intent { self.rankApplications(word) }
                 if self.catalogChanged {
@@ -99,8 +101,10 @@ struct SearchSettings: Sendable {
 
     private func rankApplications(_ word: String) {
         guard let applications else { return }
+        // After a refresh the rows already published stay, but they no longer settle a queued Return.
+        pending.insert(.applications)
         let trace = signpost
-        let emit = emitter(.applications, generation: generation.value)
+        let emit = emitter(.applications, generation: generation.value, catalog: catalog.value)
         appLane.submit { token in
             let span = trace.beginInterval("Rank applications")
             let matched = Ranking.ranked(applications, for: word)
@@ -235,10 +239,14 @@ struct SearchSettings: Sendable {
         }
     }
 
-    private func emitter(_ source: Source, generation expected: UInt64) -> @Sendable (ProviderOutput, Bool) -> Void {
+    // A ranking also names its catalog. If a newer one was installed while the answer waited for
+    // the main thread, the ranking of that one follows and this one is dropped.
+    private func emitter(_ source: Source, generation expected: UInt64,
+                         catalog ranked: UInt64? = nil) -> @Sendable (ProviderOutput, Bool) -> Void {
         { [weak self] output, finished in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.active, self.generation.accepts(expected) else { return }
+                guard let self, self.active, self.generation.accepts(expected),
+                      ranked.map(self.catalog.accepts) ?? true else { return }
                 // A partial batch adds to what is known. Only a finished provider removes rows.
                 self.rows[source] = finished ? output.results : output.results + (self.rows[source] ?? [])
                 self.issues[source] = output.issue
@@ -253,8 +261,7 @@ struct SearchSettings: Sendable {
         if case .launcher(let word) = intent {
             // Applications answer first so an indexed file never takes their place. Without a
             // catalog there is no answer, because a folder could stand where an application belongs.
-            if !pending.contains(.applications) {
-                let apps = rows[.applications] ?? []
+            if let apps = rows[.applications] {
                 let indexed = rows[.indexed] ?? []
                 results = indexed.isEmpty ? apps : Ranking.ranked(apps + indexed, for: word)
             }

@@ -338,6 +338,60 @@ extension Qualification {
             try verify(await Self.until { !list.rows.contains(Self.safari) })
             try require(list.actionable == nil, "a removed application must not hand its selection to another row")
         }
+        // The main thread is held so that messages from the lanes queue up in a known order, as
+        // they can whenever it is busy. The pauses only give a lane time to post its message.
+        await asyncTest("a ranking of a replaced catalog is never published") {
+            let notes = Self.identified("Safari Notes", "test.notes")
+            for _ in 0..<5 {
+                let installed = Locked([notes])
+                let controller = SearchController(discover: { _ in installed.value }, lookUp: { _, _, _, _ in ProviderOutput() })
+                defer { controller.stop() }
+                var log: [Publication] = []
+                controller.refreshApplications()
+                controller.update("s")
+                try verify(await Self.until { controller.isSettled })
+                controller.changed = { log.append($0) }
+                installed.mutate { $0.append(Self.safari) }
+                controller.refreshApplications()
+                usleep(20_000)             // The new catalog is waiting for the main thread.
+                controller.update("s")     // Ranks the old one, whose answer arrives second.
+                let context = DeferredActivation.Context(generation: controller.currentGeneration, session: 1, focus: .query, choice: .automatic)
+                var queued = DeferredActivation()
+                queued.arm(in: context, at: .now)
+                usleep(20_000)
+                try verify(await Self.until { controller.isSettled && log.last?.results?.first == Self.safari })
+                let answers = log.filter { $0.results != nil }
+                try require(answers.allSatisfy { $0.results?.first == Self.safari }, "\(answers.map { $0.results?.first?.name ?? "" })")
+                try require(queued.take(answers[0], in: context, selected: answers[0].results?.first, at: .now) == Self.safari)
+            }
+        }
+        await asyncTest("files arriving after a refresh cannot complete an answer from the replaced catalog") {
+            let weak = Self.identified("My Safari Notes", "test.notes")
+            for _ in 0..<5 {
+                let installed = Locked([weak]), release = DispatchSemaphore(value: 0)
+                let controller = SearchController(discover: { _ in installed.value }, lookUp: { _, _, _, _ in
+                    _ = release.wait(timeout: .now() + 5)
+                    return ProviderOutput(results: [Self.decoy])
+                })
+                defer { controller.stop() }
+                var log: [Publication] = []
+                controller.changed = { log.append($0) }
+                controller.refreshApplications()
+                controller.update("safari")
+                try verify(await Self.until { log.last?.results == [weak] })
+                try await Task.sleep(for: .milliseconds(60)) // Past the typing pause, so the lookup is waiting.
+                log.removeAll()
+                installed.mutate { $0.append(Self.safari) }
+                controller.refreshApplications()
+                usleep(20_000)
+                release.signal()
+                usleep(20_000)
+                try verify(await Self.until { controller.isSettled && log.last?.results?.first == Self.safari })
+                try require(log.allSatisfy { $0.activation == .pending || $0.results?.first == Self.safari },
+                            "\(log.map { ($0.activation, $0.results?.first?.name ?? "") })")
+                try require(log.last?.activation == .complete && log.allSatisfy { $0.results != nil })
+            }
+        }
         await asyncTest("constant folder changes cannot keep the catalog from loading") {
             let runs = Locked(0), cancelled = Locked(0)
             let controller = SearchController(discover: { token in

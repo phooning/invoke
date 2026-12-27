@@ -47,6 +47,12 @@ enum ApplicationCatalog {
         }.filter { !$0.contains("_") }
     }
 
+    // Includes the separate volume that holds Safari. The data volume is mounted under /System
+    // too, but what it holds belongs to people.
+    private static func belongsToSystem(_ url: URL) -> Bool {
+        url.path.hasPrefix("/System/") && !url.path.hasPrefix("/System/Volumes/Data/")
+    }
+
     // What became of one bundle. Only the diagnostic tool asks for these.
     struct Candidate {
         enum Outcome: Equatable { case published, merged(into: String), excluded(Exclusion) }
@@ -103,22 +109,27 @@ enum ApplicationCatalog {
                 let values = try? item.resourceValues(forKeys: keys)
                 let named = item.pathExtension.lowercased() == "app"
                 let link = values?.isSymbolicLink == true
+                func destination() -> URL {
+                    if values?.isAliasFile == true,
+                       let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
+                       resolved.pathExtension.lowercased() == "app" { return resolved.resolvingSymlinksInPath() }
+                    return item.resolvingSymlinksInPath()
+                }
                 // macOS installs Safari on a separate system volume and leaves a link flagged
-                // hidden in /Applications. Other hidden items are hidden on purpose.
-                let hidden = values?.isHidden == true && !(named && link && !item.lastPathComponent.hasPrefix("."))
+                // hidden in /Applications. Only a link to a part of macOS is let through. Anything
+                // else was hidden by a person or an installer, on purpose.
+                let concealed = values?.isHidden == true
+                let hidden = concealed && !(named && link && !item.lastPathComponent.hasPrefix(".") && belongsToSystem(destination()))
                 if (named || hidden) && values?.isDirectory == true { items.skipDescendants() }
                 if hidden, named {
                     observe?(Candidate(entry: item.path, resolved: item.path, identifier: metadata(item)["CFBundleIdentifier"] as? String,
                                        outcome: .excluded(.hidden)))
                 }
                 guard !hidden, named || link || values?.isAliasFile == true else { continue }
-                var target = item.resolvingSymlinksInPath()
-                if values?.isAliasFile == true,
-                   let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]),
-                   resolved.pathExtension.lowercased() == "app" { target = resolved.resolvingSymlinksInPath() }
+                let target = destination()
                 guard target.pathExtension.lowercased() == "app" else { continue }
-                add(target, from: item, alternate: named ? item.deletingPathExtension().lastPathComponent : item.lastPathComponent,
-                    priority: index + 1)
+                let label = named ? item.deletingPathExtension().lastPathComponent : item.lastPathComponent
+                add(target, from: item, alternate: concealed ? nil : label, priority: index + 1)
             }
         }
         return records.values.sorted { $0.detail < $1.detail }

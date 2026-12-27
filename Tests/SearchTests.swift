@@ -104,18 +104,56 @@ extension Qualification {
             try require(reasons == ["Good.app": .published, "Hollow.app": .excluded(.noExecutable), ".Update.app": .excluded(.hidden), "Concealed.app": .excluded(.hidden),
                                     "Empty.app": .excluded(.unreadable), "Stale.app": .excluded(.unreadable)], "\(reasons)")
         }
-        test("hidden links, plain links, and Finder aliases lead to one application each") {
+        test("plain links and Finder aliases lead to one application each") {
             try Self.bundle(fixture, "elsewhere/Browser.app", ["CFBundleIdentifier": "test.browser"])
             try Self.bundle(fixture, "elsewhere/Tool.app", ["CFBundleIdentifier": "test.tool"])
             try Self.bundle(fixture, "links/Zebra.app", ["CFBundleIdentifier": "test.zebra"])
             let root = fixture.root.path
             try manager.createSymbolicLink(atPath: root + "/links/Browser.app", withDestinationPath: "../elsewhere/Browser.app")
-            try require(lchflags(root + "/links/Browser.app", UInt32(UF_HIDDEN)) == 0)
             let bookmark = try URL(fileURLWithPath: root + "/elsewhere/Tool.app").bookmarkData(options: .suitableForBookmarkFile)
             try URL.writeBookmarkData(bookmark, to: URL(fileURLWithPath: root + "/links/My Tool"))
             let apps = Self.catalog(fixture, ["links"])
             try require(Set(apps.compactMap(\.identifier)) == ["test.browser", "test.tool", "test.zebra"], "\(apps)")
             try require(Ranking.ranked(apps, for: "my tool").first?.identifier == "test.tool")
+        }
+        test("a hidden link counts only when it leads to an application of macOS") {
+            let root = fixture.root.path
+            var outcomes: [String: ApplicationCatalog.Candidate.Outcome] = [:]
+            func hide(_ link: String, to target: String) throws {
+                try manager.createDirectory(atPath: root + "/concealed", withIntermediateDirectories: true)
+                try manager.createSymbolicLink(atPath: root + "/concealed/" + link, withDestinationPath: target)
+                try require(lchflags(root + "/concealed/" + link, UInt32(UF_HIDDEN)) == 0)
+            }
+            try Self.bundle(fixture, "elsewhere/Mine.app", ["CFBundleIdentifier": "test.mine"])
+            // As macOS does for Safari.
+            try hide("Calculator.app", to: "/System/Applications/Calculator.app")
+            // Hidden by a person, directly and through the data volume, which is also under /System.
+            try hide("Mine.app", to: "../elsewhere/Mine.app")
+            try hide("Around.app", to: "/System/Volumes/Data" + URL(fileURLWithPath: root).resolvingSymlinksInPath().path + "/elsewhere/Mine.app")
+            try hide("Private.app", to: "/private" + root.replacingOccurrences(of: "/private", with: "") + "/elsewhere/Mine.app")
+            try hide(".Dotted.app", to: "/System/Applications/Chess.app")
+            // Malformed.
+            try hide("Gone.app", to: "/System/Applications/Gone.app")
+            try hide("Lost.app", to: "../elsewhere/Lost.app")
+            try hide("Loop.app", to: "Loop.app")
+            try hide("Folder.app", to: "/System/Library")
+            try hide("File.app", to: "/System/Library/CoreServices/SystemVersion.plist")
+            let apps = Self.catalog(fixture, ["concealed"]) { outcomes[URL(fileURLWithPath: $0.entry).lastPathComponent] = $0.outcome }
+            try require(apps.compactMap(\.identifier) == ["com.apple.calculator"], "\(apps.map(\.detail))")
+            for name in ["Mine.app", "Around.app", "Private.app", ".Dotted.app", "Lost.app", "Loop.app"] {
+                try require(outcomes[name] == .excluded(.hidden), "\(name): \(String(describing: outcomes[name]))")
+            }
+            try require(outcomes["Gone.app"] == .excluded(.unreadable), "\(String(describing: outcomes["Gone.app"]))")
+        }
+        test("a hidden link to a listed application adds neither a copy nor a name") {
+            let root = fixture.root.path
+            try manager.createDirectory(atPath: root + "/person", withIntermediateDirectories: true)
+            try manager.createSymbolicLink(atPath: root + "/person/Secret.app", withDestinationPath: "/System/Applications/Calculator.app")
+            try require(lchflags(root + "/person/Secret.app", UInt32(UF_HIDDEN)) == 0)
+            let apps = ApplicationCatalog.discover(roots: [URL(fileURLWithPath: "/System/Applications"), URL(fileURLWithPath: root + "/person")],
+                                                   finder: nil, token: Cancellation())
+            try require(apps.filter { $0.identifier == "com.apple.calculator" }.count == 1)
+            try require(Ranking.ranked(apps, for: "secret").isEmpty, "found by the name of the hidden link")
         }
         test("declared alternate names are searchable, localized, and never raw keys") {
             try Self.bundle(fixture, "alternate/Control.app", [

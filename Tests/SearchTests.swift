@@ -295,6 +295,39 @@ extension Qualification {
             let opened = pending.take(answer, in: context, selected: answer.results?.first, at: .now)
             try require(opened == nil || opened == Self.safari)
         }
+        await asyncTest("a blocked first discovery is explained once and never offers a file") {
+            let release = DispatchSemaphore(value: 0)
+            let controller = SearchController(discover: { _ in _ = release.wait(timeout: .now() + 5); return [Self.safari] },
+                                              lookUp: { _, _, _, _ in ProviderOutput(results: [Self.decoy]) }, patience: .milliseconds(150))
+            defer { release.signal(); controller.stop() }
+            var log: [Publication] = []
+            controller.changed = { log.append($0) }
+            controller.refreshApplications()
+            controller.update("safari")
+            try verify(await Self.until { controller.providerStatus.contains("indexed=1") && !controller.providerStatus.contains("indexed=1 (running)") })
+            try require(log.allSatisfy { $0.results == nil && $0.state == .searching }, "\(log)")
+            let generation = controller.currentGeneration
+            log.removeAll()
+            try verify(await Self.until { !log.isEmpty })
+            try await Task.sleep(for: .milliseconds(200))
+            try require(log.count == 1, "one notice, not repeated ones: \(log.count)")
+            func explained(_ publication: Publication?) -> Bool {
+                guard case .issue(.unavailable) = publication?.state else { return false }
+                return publication?.results == [] && publication?.activation == .pending
+            }
+            try require(explained(log.first), "\(log)")
+            // Later queries say so at once, and other searches work.
+            controller.update("safar")
+            try verify(await Self.until { controller.providerStatus.contains("indexed=1") && !controller.providerStatus.contains("indexed=1 (running)") })
+            try require(log.dropFirst().allSatisfy(explained), "\(log)")
+            controller.update("= 1 + 1")
+            try require(log.last?.activation == .complete && log.last?.results?.count == 1)
+            controller.update("safari")
+            release.signal()
+            try verify(await Self.until { controller.isSettled })
+            try require(log.last?.results == [Self.safari, Self.decoy] && log.last?.state == .matches && log.last?.activation == .complete)
+            try require(controller.currentGeneration > generation)
+        }
         await asyncTest("a late index neither displaces the application nor delays it") {
             let release = DispatchSemaphore(value: 0)
             let controller = SearchController(discover: { _ in [Self.safari] }, lookUp: { _, _, _, first in

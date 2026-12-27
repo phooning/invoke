@@ -33,6 +33,8 @@ struct SearchSettings: Sendable {
     private var generation = SearchGeneration()
     private var applications: [SearchResult]? // Nil until the first discovery finishes.
     private var catalog = SearchGeneration()  // Advances with every discovery that finishes.
+    private var overdue: Task<Void, Never>?
+    private var isOverdue = false             // The first discovery is taking unreasonably long.
     private var discovering = false
     private var catalogChanged = false        // Something changed while discovery was running.
     private var rows: [Source: [SearchResult]] = [:]
@@ -49,12 +51,15 @@ struct SearchSettings: Sendable {
     typealias IndexLookup = @Sendable (String, SearchSettings, Cancellation, ([SearchResult]) -> Void) -> ProviderOutput
     private let discover: Discovery
     private let lookUp: IndexLookup
+    private let patience: Duration
 
     // Tests replace a provider to control what it returns and when.
     init(discover: @escaping Discovery = { ApplicationCatalog.discover(token: $0) },
-         lookUp: @escaping IndexLookup = { MetadataSearch.filenames($0, roots: $1.roots, excludes: $1.excludes, token: $2, first: $3) }) {
+         lookUp: @escaping IndexLookup = { MetadataSearch.filenames($0, roots: $1.roots, excludes: $1.excludes, token: $2, first: $3) },
+         patience: Duration = .seconds(3)) {
         self.discover = discover
         self.lookUp = lookUp
+        self.patience = patience
     }
 
     var changed: ((Publication) -> Void)?
@@ -82,6 +87,7 @@ struct SearchSettings: Sendable {
     func refreshApplications() {
         guard !discovering else { catalogChanged = true; return }
         discovering = true
+        if applications == nil { explainDelay() }
         discoveryLane.submit { [weak self, discover] token in
             let discovered = discover(token)
             DispatchQueue.main.async { [weak self] in
@@ -89,6 +95,8 @@ struct SearchSettings: Sendable {
                 self.discovering = false
                 self.applications = discovered
                 _ = self.catalog.advance()
+                self.overdue?.cancel()
+                self.isOverdue = false
                 // The query is the same, so its generation and a queued Return stay valid.
                 if self.active, case .launcher(let word) = self.intent { self.rankApplications(word) }
                 if self.catalogChanged {
@@ -96,6 +104,17 @@ struct SearchSettings: Sendable {
                     self.refreshApplications()
                 }
             }
+        }
+    }
+
+    // A folder on a server that stopped answering blocks discovery, and nothing can interrupt it.
+    // Say so once. Files stay out, because one could stand where an application belongs.
+    private func explainDelay() {
+        overdue = Task { [weak self, patience] in
+            do { try await Task.sleep(for: patience) } catch { return }
+            guard let self, self.applications == nil else { return }
+            self.isOverdue = true
+            if self.active, case .launcher = self.intent { self.publish() }
         }
     }
 
@@ -127,6 +146,7 @@ struct SearchSettings: Sendable {
     func stop() {
         dismiss()
         watcher?.stop()
+        overdue?.cancel()
         discoveryLane.cancel()
     }
 
@@ -270,7 +290,10 @@ struct SearchSettings: Sendable {
         }
         if results?.isEmpty == true && !pending.isEmpty { results = nil }
         let state: SearchState
-        if let issue = pending.isEmpty ? issues[.files] ?? issues[.indexed] : nil { state = .issue(issue) }
+        if isOverdue, case .launcher = intent {
+            results = []
+            state = .issue(.unavailable("Applications are still loading. Use f to search files."))
+        } else if let issue = pending.isEmpty ? issues[.files] ?? issues[.indexed] : nil { state = .issue(issue) }
         else if let results { state = results.isEmpty ? .noMatches : .matches }
         else { state = .searching }
         answer(results, state)

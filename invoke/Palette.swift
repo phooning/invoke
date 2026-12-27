@@ -27,6 +27,8 @@ import UniformTypeIdentifiers
     private var requestedIcons: [String] = []
     private var applyingSelection = false
     private var priorApplication: NSRunningApplication?
+    private var handover: NSRunningApplication? // Asked to come to the front. It takes a moment.
+    private var presentedAt = ContinuousClock.now
     private var menu: NSMenu?
     private var previewed: URL?
     private var pendingChange: (action: Action, target: FileActions.Target)?
@@ -117,6 +119,8 @@ import UniformTypeIdentifiers
         let preparation = Trace.pipeline.beginInterval("Prepare panel")
         let front = NSWorkspace.shared.frontmostApplication
         priorApplication = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        if priorApplication != nil { handover = nil } // It has arrived.
+        presentedAt = .now
         input.stringValue = ""
         input.currentEditor()?.undoManager?.removeAllActions()
         transient = nil
@@ -157,6 +161,7 @@ import UniformTypeIdentifiers
         if restore, inFront, !interaction.settingsOpen, let previous = priorApplication, !previous.isTerminated {
             NSApp.yieldActivation(to: previous)
             previous.activate()
+            handover = previous
         }
         priorApplication = nil
     }
@@ -184,6 +189,14 @@ import UniformTypeIdentifiers
             guard let self, self.interaction.session == session,
                   self.interaction.phase == .browsing || self.interaction.phase == .actions,
                   !self.panel.isKeyWindow else { return }
+            // Reopened at once after a dialog, the panel loses the keyboard to the application
+            // Invoke itself was returning to. Nobody went elsewhere, so take the keyboard back.
+            if let returned = self.handover, self.presentedAt.duration(to: .now) < .milliseconds(500),
+               NSWorkspace.shared.frontmostApplication == returned {
+                self.priorApplication = returned
+                self.panel.makeKeyAndOrderFront(nil)
+                return
+            }
             self.send(.focusLost)
         }
     }
@@ -341,7 +354,8 @@ import UniformTypeIdentifiers
             var images: [String: NSImage] = [:]
             for row in missing {
                 if token.isCancelled { return }
-                if let url = row.url { images[row.id] = Self.thumbnail(url.path) }
+                // The icon of a linked application would carry an alias badge.
+                if let url = row.url { images[row.id] = Self.thumbnail(row.kind == .application ? url.resolvingSymlinksInPath().path : url.path) }
             }
             DispatchQueue.main.async { [weak self, images] in
                 guard let self, self.isVisible, !token.isCancelled else { return }
@@ -662,8 +676,10 @@ import UniformTypeIdentifiers
         } else {
             alert.messageText = "Move \(display(name)) to Trash?"
             alert.informativeText = display(target.url.path)
-            alert.addButton(withTitle: "Cancel")
+            let cancel = alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+            // AppKit gives a Cancel button Escape and leaves Return without an owner.
+            alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
         }
         alert.beginSheetModal(for: panel) { [weak self] response in
             self?.send(.confirmed)

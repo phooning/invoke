@@ -60,6 +60,7 @@ struct SearchResult: Sendable, Equatable {
     var badge: String? = nil   // Short trailing value such as a size or folder.
     var line: Int? = nil
     var names: [String] = []
+    var identifier: String? = nil // Bundle identifier. Findable, but not a name.
     var locationPriority = 0
 
     var id: String {
@@ -96,17 +97,44 @@ enum Ranking {
         let needle = fold(text)
         guard !needle.isEmpty else { return [] }
         let ranked = results.compactMap { result -> (SearchResult, Rank)? in
-            let names = [result.name] + result.names.filter { $0 != result.name }
-            let scores = names.enumerated().compactMap { index, name in
-                score(name, needle: needle, kind: result.kind).map {
-                    Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1))
-                }
-            }
-            guard let best = scores.min() else { return nil }
+            guard let best = match(result, needle: needle) else { return nil }
             return (result, Rank(tier: best.tier, cost: best.cost,
                                  location: result.locationPriority, name: fold(result.name), id: result.id))
         }.sorted { $0.1 < $1.1 }
         return unique(ranked.map(\.0), limit: limit)
+    }
+
+    // The match that places a result, for the diagnostic tool. `ranked` uses the same one.
+    static func explain(_ result: SearchResult, for text: String) -> (name: String, tier: Int, cost: Int)? {
+        match(result, needle: fold(text)).map { (names(result)[$0.field], $0.tier, $0.cost) }
+    }
+
+    private static func names(_ result: SearchResult) -> [String] {
+        [result.name] + result.names.filter { $0 != result.name } + (result.identifier.map { [$0] } ?? [])
+    }
+
+    private static func match(_ result: SearchResult, needle: String) -> Match? {
+        let names = names(result)
+        return names.enumerated().compactMap { index, name in
+            let technical = result.identifier != nil && index == names.count - 1
+            return (technical ? score(identifier: name, needle: needle) : score(name, needle: needle, kind: result.kind)).map {
+                Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1), field: index)
+            }
+        }.min()
+    }
+
+    // A person can type an identifier or part of one. Its beginning is not the beginning of a
+    // name ("dev" for dev.zed.Zed), and letters scattered through it mean nothing.
+    private static func score(identifier: String, needle: String) -> Match? {
+        let identifier = fold(identifier)
+        if identifier == needle { return Match(tier: 0, cost: 0) }
+        return position(of: needle, in: identifier).map { Match(tier: 3, cost: $0) }
+    }
+
+    private static func position(of needle: String, in name: String) -> Int? {
+        guard let range = name.range(of: needle) else { return nil }
+        let boundary = range.lowerBound == name.startIndex || !name[name.index(before: range.lowerBound)].isLetter
+        return (boundary ? 0 : 20) + name.distance(from: name.startIndex, to: range.lowerBound)
     }
 
     private struct Rank: Comparable {
@@ -124,9 +152,10 @@ enum Ranking {
     private struct Match: Comparable {
         let tier: Int
         let cost: Int
+        var field = 0 // Position in `names`.
 
         static func < (lhs: Self, rhs: Self) -> Bool {
-            (lhs.tier, lhs.cost) < (rhs.tier, rhs.cost)
+            (lhs.tier, lhs.cost, lhs.field) < (rhs.tier, rhs.cost, rhs.field)
         }
     }
 
@@ -137,10 +166,7 @@ enum Ranking {
         if name.hasPrefix(needle) {
             return Match(tier: app ? 1 : 4, cost: name.utf8.count - needle.utf8.count)
         }
-        if let range = name.range(of: needle) {
-            let boundary = range.lowerBound == name.startIndex || !name[name.index(before: range.lowerBound)].isLetter
-            return Match(tier: app ? 3 : 5, cost: (boundary ? 0 : 20) + name.distance(from: name.startIndex, to: range.lowerBound))
-        }
+        if let cost = position(of: needle, in: name) { return Match(tier: app ? 3 : 5, cost: cost) }
         guard needle.count <= 32, name.utf8.count <= 512 else { return nil }
         var initials = ""
         var last: Character?
@@ -155,6 +181,13 @@ enum Ranking {
         if initials.count > 1, fold(initials).hasPrefix(needle) {
             return Match(tier: app ? 3 : 5, cost: 30)
         }
+        if let match = scattered(name, needle: needle, app: app) { return match }
+        // A tier of its own, below every filename match, so a typo only decides when nothing fits as typed.
+        return app && transposed(name, needle) ? Match(tier: 7, cost: 0) : nil
+    }
+
+    // Every letter in order, with gaps.
+    private static func scattered(_ name: String, needle: String, app: Bool) -> Match? {
         var pending = needle[...]
         var position = 0
         var start: Int?
@@ -171,6 +204,20 @@ enum Ranking {
             position += 1
         }
         return nil
+    }
+
+    // One pair of neighbouring letters typed in the wrong order, as in "safrai".
+    private static func transposed(_ name: String, _ needle: String) -> Bool {
+        guard needle.utf8.count >= 4 else { return false }
+        var typed = needle.utf8.makeIterator(), actual = name.utf8.makeIterator()
+        var swapped = false
+        while let letter = typed.next() {
+            guard let expected = actual.next() else { return false }
+            if letter == expected { continue }
+            guard !swapped, typed.next() == expected, actual.next() == letter else { return false }
+            swapped = true
+        }
+        return swapped
     }
 
     static func ordered(_ results: [SearchResult], limit: Int = 60) -> [SearchResult] {

@@ -74,7 +74,8 @@ import QuickLookUI
             key(0, "a", .command)
             type(text)
         }
-        func labels(_ row: Int) -> String? { (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
+        // Asking an empty table for a row raises an exception that unwinds through this task.
+        func labels(_ row: Int) -> String? { row >= table.numberOfRows ? nil : (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
         func rows(_ count: Int) async -> Bool { await until { table.numberOfRows == count && status.stringValue != "Searching…" } }
 
         await test("the panel takes the keyboard without activating Invoke") {
@@ -93,6 +94,12 @@ import QuickLookUI
             key(51, "\u{7f}"); key(51, "\u{7f}")
             try verify(await rows(40))
             for index in stride(from: 39, through: 0, by: -1) { table.scrollRowToVisible(index); try require(labels(index) == String(format: "item-%02d.txt", index)) }
+        }
+        await test("Safari and System Settings lead their queries in the panel") {
+            for (query, name) in [("safari", "Safari"), ("settings", "System Settings"), ("system preferences", "System Settings")] {
+                replace(query)
+                try verify(await until { labels(0) == name && table.selectedRow == 0 }, "\(query): \(labels(0) ?? "nil")")
+            }
         }
         await test("the caret, text selection, and editor survive result updates") {
             let original = editor
@@ -217,6 +224,35 @@ import QuickLookUI
             try verify(await until { panel.attachedSheet == nil && panel.isKeyWindow && panel.firstResponder === table })
             try require(FileManager.default.fileExists(atPath: file.path))
         }
+        await test("reopening at once after a dialog keeps the panel, and a real focus loss still closes it") {
+            let file = try fixture.file("dialogs/again.txt", text: "trash fixture")
+            for pause in [0, 5, 20, 50, 0] {
+                palette.dismiss()
+                try? await Task.sleep(for: .milliseconds(500)) // The previous application is in front again.
+                palette.show()
+                replace(file.path)
+                try verify(await until { table.numberOfRows == 1 && labels(0) == "again.txt" })
+                key(97, "\u{F709}"); key(51, "\u{7f}", .command)
+                try verify(await until { panel.attachedSheet != nil }, "no Trash sheet")
+                panel.endSheet(panel.attachedSheet!, returnCode: .alertFirstButtonReturn)
+                try verify(await until { panel.attachedSheet == nil && panel.isKeyWindow })
+                palette.toggle()
+                if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+                palette.toggle()
+                let closed = await until(0.6) { !palette.isVisible }
+                try require(!closed, "closed itself, reopened after \(pause) ms")
+                try require(panel.isKeyWindow && NSWorkspace.shared.frontmostApplication?.processIdentifier == front, "after \(pause) ms")
+                type("= 6 * 7")
+                try verify(await until { labels(0) == "42" })
+            }
+            let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.makeKeyAndOrderFront(nil)
+            try verify(await until { !palette.isVisible }, "stayed open without the keyboard")
+            other.close()
+            palette.show()
+            try verify(await until { panel.isKeyWindow })
+        }
         await test("a slow provider marks old rows and refuses to act on them") {
             replace(source + "item")
             try verify(await rows(40))
@@ -264,7 +300,7 @@ import QuickLookUI
 
     // AppKit's own rendering of the panel, for design review. Not a screen capture.
     static func snapshots(_ folder: String, _ panel: NSWindow, _ replace: (String) -> Void, _ source: String) async throws {
-        for (name, query) in [("apps", "sys"), ("files", source + "item"), ("content", "rg item"), ("none", source + "nothing")] {
+        for (name, query) in [("apps", "sys"), ("safari", "safari"), ("settings", "settings"), ("files", source + "item"), ("content", "rg item"), ("none", source + "nothing")] {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 panel.appearance = NSAppearance(named: appearance)
                 replace(query)

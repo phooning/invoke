@@ -16,13 +16,20 @@ import Darwin
                 try await Self.soak()
                 return
             }
+            if CommandLine.arguments.contains("--catalog") {
+                try Self.catalogCost()
+                return
+            }
             if CommandLine.arguments.contains("--indexed") { try await suite.indexed() }
             else if CommandLine.arguments.contains("--stress") { try await suite.load() }
             else {
                 try await suite.run()
+                try suite.discovery()
+                try suite.relevance()
                 suite.interaction()
                 suite.deferredActivation()
                 try await suite.publication()
+                try await suite.catalogPublication()
                 try await suite.files()
             }
         } catch { print("FATAL: \(error)"); exit(1) }
@@ -433,6 +440,25 @@ import Darwin
         }
         statistics("warm_query_to_app_controller_delivery", applicationTimes)
         statistics("warm_path_to_directory_controller_delivery", directoryTimes)
+    }
+
+    // The first discovery of a process, then repeated refreshes. Run it several times for the first.
+    private static func catalogCost() throws {
+        func discover() -> (count: Int, time: Double) {
+            autoreleasepool {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let count = ApplicationCatalog.discover(token: Cancellation()).count
+                return (count, milliseconds(since: start))
+            }
+        }
+        let before = try ResourceSample.capture()
+        let first = discover()
+        let loaded = try ResourceSample.capture()
+        let refreshes = (0..<60).map { _ in discover().time }
+        let after = try ResourceSample.capture()
+        print(String(format: "METRIC catalog_first=%.3fms applications=%d physical=%.2f→%.2f→%.2fMiB after 60 refreshes",
+                     first.time, first.count, before.footprint, loaded.footprint, after.footprint))
+        statistics("catalog_refresh", refreshes)
     }
 
     private static func soak() async throws {

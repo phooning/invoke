@@ -2,7 +2,7 @@
 
 Invoke is a high-performance, native macOS application launcher and keyboard-driven file browser. It's the most lightweight alternative for Spotlight, favoring speed, memory optimizations, and native libraries.
 
-Exact application matches come first in ordinary search. Typing `finder` selects the system's Finder.app ahead of headers, folders, and indexed documents.
+Exact application matches come first in ordinary search. Typing `finder` selects the system's Finder.app ahead of headers, folders, and indexed documents. Applications also answer to the other names they declare, so `settings` and `system preferences` both select System Settings.
 
 <img width="1239" height="502" alt="Screenshot 2026-12-21 at 07 49 34" src="https://github.com/user-attachments/assets/6eaf82a8-a6e6-4737-87fb-6bfae63b4481" />
 
@@ -25,7 +25,7 @@ The script verifies signing and hardened runtime. To install, quit the build cop
 
 | Input | Behavior |
 | --- | --- |
-| `finder`, `xco` | Application names, prefixes, acronyms, and fuzzy matches, plus indexed filenames |
+| `finder`, `xco`, `settings` | Application names, prefixes, acronyms, and fuzzy matches, plus indexed filenames |
 | `~/Projects/`, `/Volumes/` | Direct directory listing |
 | `~/Projects/lex` | Complete names starting with `lex` in that directory |
 | `f recording`, `f *.swift` | Recursive literal or glob filename search in configured roots |
@@ -63,4 +63,4 @@ Cut, paste, undo, and the other macOS editing keys work in the query. Return pre
 
 Invoke uses your account's filesystem permissions. macOS may prompt when a selected root is protected. A same-volume move or rename fails on a destination collision. Cross-volume moves are unsupported. Choose **Open in Editor** for content matches. Invoke can pass a line number to the VS Code CLI when available, and otherwise opens the file with its configured or default editor.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, [QUALIFICATION.md](QUALIFICATION.md) for test commands and the desktop checklist, and [PHASE-II.1.md](PHASE-II.1.md) for current results.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, [QUALIFICATION.md](QUALIFICATION.md) for test commands and the desktop checklist, and [CAMPAIGN-I.md](CAMPAIGN-I.md) for current results.

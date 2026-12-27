@@ -3,7 +3,7 @@ import Foundation
 // Layer B: the production controller and providers on controlled fixtures.
 extension Qualification {
     // Waits for a condition on the main actor with a deadline, not a fixed sleep.
-    private static func until(_ seconds: Double = 5, _ condition: @MainActor () -> Bool) async -> Bool {
+    static func until(_ seconds: Double = 5, _ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
         while !condition() {
             if DispatchTime.now().uptimeNanoseconds > deadline { return false }

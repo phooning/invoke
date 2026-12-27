@@ -20,9 +20,12 @@ import Darwin
             else if CommandLine.arguments.contains("--stress") { try await suite.load() }
             else {
                 try await suite.run()
+                try suite.discovery()
+                try suite.relevance()
                 suite.interaction()
                 suite.deferredActivation()
                 try await suite.publication()
+                try await suite.catalogPublication()
                 try await suite.files()
             }
         } catch { print("FATAL: \(error)"); exit(1) }

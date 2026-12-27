@@ -53,7 +53,8 @@ case "${1:-}" in
         done ;;
     ""|--stress|--soak|--indexed)
         compile qualify "${core[@]}" invoke/HotKey.swift Tests/Support.swift Tests/Qualification.swift \
-            Tests/InteractionTests.swift Tests/PublicationTests.swift Tests/FileActionTests.swift
+            Tests/InteractionTests.swift Tests/PublicationTests.swift Tests/FileActionTests.swift \
+            Tests/Corpus.swift Tests/SearchTests.swift
         exec "$output/qualify" "$@" ;;
     --explain)
         # Explains one query, or one application, on this Mac. Prints local paths and stores nothing.

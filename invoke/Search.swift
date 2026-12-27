@@ -116,11 +116,25 @@ enum Ranking {
     private static func match(_ result: SearchResult, needle: String) -> Match? {
         let names = names(result)
         return names.enumerated().compactMap { index, name in
-            guard let found = score(name, needle: needle, kind: result.kind) else { return nil }
-            // "dev" is not a prefix of Zed because its identifier is dev.zed.Zed.
-            let technical = found.tier == 1 && index == names.count - 1 && result.identifier != nil
-            return Match(tier: technical ? 3 : found.tier, cost: found.cost + (index == 0 ? 0 : 1), field: index)
+            let technical = result.identifier != nil && index == names.count - 1
+            return (technical ? score(identifier: name, needle: needle) : score(name, needle: needle, kind: result.kind)).map {
+                Match(tier: $0.tier, cost: $0.cost + (index == 0 ? 0 : 1), field: index)
+            }
         }.min()
+    }
+
+    // A person can type an identifier or part of one. Its beginning is not the beginning of a
+    // name ("dev" for dev.zed.Zed), and letters scattered through it mean nothing.
+    private static func score(identifier: String, needle: String) -> Match? {
+        let identifier = fold(identifier)
+        if identifier == needle { return Match(tier: 0, cost: 0) }
+        return position(of: needle, in: identifier).map { Match(tier: 3, cost: $0) }
+    }
+
+    private static func position(of needle: String, in name: String) -> Int? {
+        guard let range = name.range(of: needle) else { return nil }
+        let boundary = range.lowerBound == name.startIndex || !name[name.index(before: range.lowerBound)].isLetter
+        return (boundary ? 0 : 20) + name.distance(from: name.startIndex, to: range.lowerBound)
     }
 
     private struct Rank: Comparable {
@@ -152,10 +166,7 @@ enum Ranking {
         if name.hasPrefix(needle) {
             return Match(tier: app ? 1 : 4, cost: name.utf8.count - needle.utf8.count)
         }
-        if let range = name.range(of: needle) {
-            let boundary = range.lowerBound == name.startIndex || !name[name.index(before: range.lowerBound)].isLetter
-            return Match(tier: app ? 3 : 5, cost: (boundary ? 0 : 20) + name.distance(from: name.startIndex, to: range.lowerBound))
-        }
+        if let cost = position(of: needle, in: name) { return Match(tier: app ? 3 : 5, cost: cost) }
         guard needle.count <= 32, name.utf8.count <= 512 else { return nil }
         var initials = ""
         var last: Character?

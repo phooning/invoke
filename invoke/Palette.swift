@@ -663,8 +663,10 @@ import UniformTypeIdentifiers
         } else {
             alert.messageText = "Move \(display(name)) to Trash?"
             alert.informativeText = display(target.url.path)
-            alert.addButton(withTitle: "Cancel")
+            let cancel = alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+            // AppKit gives a Cancel button Escape and leaves Return without an owner.
+            alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
         }
         alert.beginSheetModal(for: panel) { [weak self] response in
             self?.send(.confirmed)

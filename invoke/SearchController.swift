@@ -31,8 +31,9 @@ struct SearchSettings: Sendable {
     private let signpost = OSSignposter(subsystem: "com.asynthetic.invoke", category: "Search")
     private var watcher: CatalogWatcher?
     private var generation = SearchGeneration()
-    private var applications: [SearchResult] = []
-    private var catalogLoaded = false
+    private var applications: [SearchResult]? // Nil until the first discovery finishes.
+    private var discovering = false
+    private var catalogChanged = false        // Something changed while discovery was running.
     private var rows: [Source: [SearchResult]] = [:]
     private var pending: Set<Source> = []
     private var issues: [Source: ProviderIssue] = [:]
@@ -43,11 +44,23 @@ struct SearchSettings: Sendable {
     private var config = SearchSettings.load()
 
     private enum Source: String, Sendable { case applications, indexed, files }
+    typealias Discovery = @Sendable (Cancellation) -> [SearchResult]
+    typealias IndexLookup = @Sendable (String, SearchSettings, Cancellation, ([SearchResult]) -> Void) -> ProviderOutput
+    private let discover: Discovery
+    private let lookUp: IndexLookup
+
+    // Tests replace a provider to control what it returns and when.
+    init(discover: @escaping Discovery = { ApplicationCatalog.discover(token: $0) },
+         lookUp: @escaping IndexLookup = { MetadataSearch.filenames($0, roots: $1.roots, excludes: $1.excludes, token: $2, first: $3) }) {
+        self.discover = discover
+        self.lookUp = lookUp
+    }
+
     var changed: ((Publication) -> Void)?
     var currentGeneration: UInt64 { generation.value }
     var isSettled: Bool { pending.isEmpty }
     var diagnostic: String {
-        "\(applications.count) applications cached • Catalog watching \(watcher?.mode ?? "unavailable")"
+        "\(applications?.count ?? 0) applications cached • Catalog watching \(watcher?.mode ?? "unavailable")"
     }
 
     // Row counts and progress by provider, for the diagnostic tool.
@@ -63,16 +76,36 @@ struct SearchSettings: Sendable {
         refreshApplications()
     }
 
+    // Installing or updating an application reports changes for as long as it takes. The
+    // running discovery finishes and one more follows, so the catalog always loads.
     func refreshApplications() {
-        discoveryLane.submit { [weak self] token in
-            let discovered = ApplicationCatalog.discover(token: token)
-            guard !token.isCancelled else { return }
+        guard !discovering else { catalogChanged = true; return }
+        discovering = true
+        discoveryLane.submit { [weak self, discover] token in
+            let discovered = discover(token)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !token.isCancelled else { return }
+                self.discovering = false
                 self.applications = discovered
-                self.catalogLoaded = true
-                if self.active, case .launcher = self.intent { self.update(self.text) }
+                // The query is the same, so its generation and a queued Return stay valid.
+                if self.active, case .launcher(let word) = self.intent { self.rankApplications(word) }
+                if self.catalogChanged {
+                    self.catalogChanged = false
+                    self.refreshApplications()
+                }
             }
+        }
+    }
+
+    private func rankApplications(_ word: String) {
+        guard let applications else { return }
+        let trace = signpost
+        let emit = emitter(.applications, generation: generation.value)
+        appLane.submit { token in
+            let span = trace.beginInterval("Rank applications")
+            let matched = Ranking.ranked(applications, for: word)
+            trace.endInterval("Rank applications", span)
+            if !token.isCancelled { emit(ProviderOutput(results: matched), true) }
         }
     }
 
@@ -129,33 +162,25 @@ struct SearchSettings: Sendable {
                 rows[.indexed] = carried.filter { Ranking.fold($0.name).contains(needle) }
             }
             publish()
-            let snapshot = applications
-            let trace = signpost
-            let emit = emitter(.applications, generation: current)
-            appLane.submit { token in
-                let span = trace.beginInterval("Rank applications")
-                let matched = Ranking.ranked(snapshot, for: word)
-                trace.endInterval("Rank applications", span)
-                if !token.isCancelled { emit(ProviderOutput(results: matched), true) }
-            }
+            rankApplications(word) // Before the first catalog, discovery does this when it finishes.
             guard word.count >= 2 else { return }
-            let roots = config.roots
-            let excludes = config.excludes
+            let trace = signpost
+            let config = self.config
             let metadata = emitter(.indexed, generation: current)
             trace.emitEvent("Metadata typing pause started")
-            debounce(milliseconds: 40) { [metadataLane] in
+            debounce(milliseconds: 40) { [metadataLane, lookUp] in
                 trace.emitEvent("Metadata queued")
                 metadataLane.submit { token in
                     let span = trace.beginInterval("Serve metadata")
                     defer { trace.endInterval("Serve metadata", span) }
-                    var output = MetadataSearch.filenames(word, roots: roots, excludes: excludes, token: token) {
+                    var output = lookUp(word, config, token) {
                         trace.emitEvent("Metadata prefix batch")
                         metadata(ProviderOutput(results: $0), false)
                     }
                     if output.results.isEmpty && !token.isCancelled {
                         // Bounded, nonrecursive fallback when the index has no answer.
                         var direct: [SearchResult] = []
-                        for root in roots.prefix(3) where !token.isCancelled {
+                        for root in config.roots.prefix(3) where !token.isCancelled {
                             direct += FileSearch.direct(root.path + "/" + word, token: token).results
                         }
                         output.results = Ranking.ranked(direct, for: word)
@@ -226,7 +251,8 @@ struct SearchSettings: Sendable {
     private func publish() {
         var results: [SearchResult]?
         if case .launcher(let word) = intent {
-            // Applications answer first so an indexed file never takes their place.
+            // Applications answer first so an indexed file never takes their place. Without a
+            // catalog there is no answer, because a folder could stand where an application belongs.
             if !pending.contains(.applications) {
                 let apps = rows[.applications] ?? []
                 let indexed = rows[.indexed] ?? []
@@ -246,8 +272,7 @@ struct SearchSettings: Sendable {
     private func answer(_ results: [SearchResult]?, _ state: SearchState) {
         let activation: Publication.Activation
         if case .launcher(let word) = intent {
-            if !catalogLoaded { activation = .pending }
-            else if pending.isEmpty { activation = .complete }
+            if pending.isEmpty { activation = .complete }
             else if let first = results?.first, Ranking.precedesIndexedFiles(first, for: word) { activation = .firstResult }
             else { activation = .pending }
         } else {

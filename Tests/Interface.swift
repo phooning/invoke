@@ -74,7 +74,8 @@ import QuickLookUI
             key(0, "a", .command)
             type(text)
         }
-        func labels(_ row: Int) -> String? { (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
+        // Asking an empty table for a row raises an exception that unwinds through this task.
+        func labels(_ row: Int) -> String? { row >= table.numberOfRows ? nil : (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue }
         func rows(_ count: Int) async -> Bool { await until { table.numberOfRows == count && status.stringValue != "Searching…" } }
 
         await test("the panel takes the keyboard without activating Invoke") {
@@ -93,6 +94,12 @@ import QuickLookUI
             key(51, "\u{7f}"); key(51, "\u{7f}")
             try verify(await rows(40))
             for index in stride(from: 39, through: 0, by: -1) { table.scrollRowToVisible(index); try require(labels(index) == String(format: "item-%02d.txt", index)) }
+        }
+        await test("Safari and System Settings lead their queries in the panel") {
+            for (query, name) in [("safari", "Safari"), ("settings", "System Settings"), ("system preferences", "System Settings")] {
+                replace(query)
+                try verify(await until { labels(0) == name && table.selectedRow == 0 }, "\(query): \(labels(0) ?? "nil")")
+            }
         }
         await test("the caret, text selection, and editor survive result updates") {
             let original = editor
@@ -264,7 +271,7 @@ import QuickLookUI
 
     // AppKit's own rendering of the panel, for design review. Not a screen capture.
     static func snapshots(_ folder: String, _ panel: NSWindow, _ replace: (String) -> Void, _ source: String) async throws {
-        for (name, query) in [("apps", "sys"), ("files", source + "item"), ("content", "rg item"), ("none", source + "nothing")] {
+        for (name, query) in [("apps", "sys"), ("safari", "safari"), ("settings", "settings"), ("files", source + "item"), ("content", "rg item"), ("none", source + "nothing")] {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 panel.appearance = NSAppearance(named: appearance)
                 replace(query)

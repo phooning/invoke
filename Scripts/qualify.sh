@@ -51,7 +51,7 @@ case "${1:-}" in
                 echo "Release $other is rejected by Release $revision's ad-hoc requirement (expected)"
             fi
         done ;;
-    ""|--stress|--soak|--indexed)
+    ""|--stress|--soak|--indexed|--catalog)
         compile qualify "${core[@]}" invoke/HotKey.swift Tests/Support.swift Tests/Qualification.swift \
             Tests/InteractionTests.swift Tests/PublicationTests.swift Tests/FileActionTests.swift \
             Tests/Corpus.swift Tests/SearchTests.swift
@@ -79,5 +79,5 @@ case "${1:-}" in
         trap 'rm -rf "$fixture"' EXIT
         for index in $(seq 1 80); do echo "item $index" > "$fixture/item-$index.txt"; done
         INVOKE_DESKTOP_FIXTURE="$fixture" "$output/desktop" "$app" "${@:2}" ;;
-    *) echo "Usage: Scripts/qualify.sh [--stress|--soak|--indexed|--explain <query>|--explain --application <id>|--explain --corpus|--interface [--compile-only]|--signing [--adhoc]|--desktop [--compile-only|--soak N|--idle N]]" >&2; exit 2 ;;
+    *) echo "Usage: Scripts/qualify.sh [--stress|--soak|--indexed|--catalog|--explain <query>|--explain --application <id>|--explain --corpus|--interface [--compile-only]|--signing [--adhoc]|--desktop [--compile-only|--soak N|--idle N]]" >&2; exit 2 ;;
 esac

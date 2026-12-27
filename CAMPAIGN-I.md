@@ -2,7 +2,7 @@
 
 `safari` now selects Safari, and `settings`, `system settings`, and `system preferences` select System Settings, from the first result shown. `SettingsPlaceholder.app` no longer appears as an application. All 18 expected queries lead with the right application, up from 12. Typing `safari` or `settings` and pressing Return in the running app opens the right one.
 
-Baseline is `b657b99`. Measured on 2026-12-26, with the panel and desktop suites on 2026-12-27, on an Apple M5 Mac with 16 GB (Mac17,2), macOS 27.3.1 (26C91), Xcode 27.3 (27C47), Swift 6.4.4, optimized arm64 builds, on battery.
+Baseline is `b657b99`. Measured on 2026-12-26, with the panel and desktop suites on 2026-12-27, on an Apple M5 Mac with 16 GB (Mac17,2), macOS 27.3.1 (26C91), Xcode 27.3 (27C47), Swift 6.4.4, optimized arm64 builds. The Mac was on battery, except on mains power for the panel and desktop suites.
 
 ## Causes
 

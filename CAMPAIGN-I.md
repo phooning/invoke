@@ -1,8 +1,8 @@
 # Campaign I: search correctness
 
-`safari` now selects Safari, and `settings`, `system settings`, and `system preferences` select System Settings, from the first result shown. `SettingsPlaceholder.app` no longer appears as an application. All 18 expected queries lead with the right application, up from 12. Opening Safari and System Settings from the running app has not been tested, because the Mac was in use.
+`safari` now selects Safari, and `settings`, `system settings`, and `system preferences` select System Settings, from the first result shown. `SettingsPlaceholder.app` no longer appears as an application. All 18 expected queries lead with the right application, up from 12. Typing `safari` or `settings` and pressing Return in the running app opens the right one.
 
-Baseline is `b657b99`. Measured on 2026-12-26 on an Apple M5 Mac with 16 GB (Mac17,2), macOS 27.3.1 (26C91), Xcode 27.3 (27C47), Swift 6.4.4, optimized arm64 builds, on battery.
+Baseline is `b657b99`. Measured on 2026-12-26, with the panel and desktop suites on 2026-12-27, on an Apple M5 Mac with 16 GB (Mac17,2), macOS 27.3.1 (26C91), Xcode 27.3 (27C47), Swift 6.4.4, optimized arm64 builds, on battery.
 
 ## Causes
 
@@ -60,13 +60,14 @@ The full record is in [before](Qualification/campaign-i-before.jsonl) and [after
 | Core | 75 passed | 100 passed |
 | Load | passed once, failed once | passed twice |
 | Spotlight index | passed | passed |
-| Live panel | 6 failures | 0 failures in the one undisturbed run |
+| Live panel | 6 failures | 19 passed on an idle Mac |
 | Release and Debug builds | not built | succeed |
-| Desktop | not run | driver compiles, not run |
+| Desktop | not run | 11 passed |
+| Desktop soak, 60 s | not run | completed, 123 sessions and 1,177 edits |
 
 No existing assertion was changed. Putting five of the original defects back one at a time made the new tests fail each time.
 
-The live panel suite needs the keyboard focus, so using the Mac during a run makes it fail in varying places. Of five runs after the Trash fix, one passed completely, and four were disturbed while the Mac was in use. The new check that types `safari`, `settings`, and `system preferences` into the panel passed in both runs that reached it. **This suite should be run again on an idle Mac.** One run crashed because a test helper asked an empty table for a row. The same crash was reproduced in isolation, and the helper is fixed.
+The live panel suite needs the keyboard focus, so using the Mac during a run makes it fail in varying places. Of five earlier runs after the Trash fix, one passed completely, and four failed while the Mac was in use. One of those crashed because a test helper asked an empty table for a row. The same crash was reproduced in isolation, and the helper was fixed. The final run, with the fixed helper and the Mac left alone, passed completely. It is the only run since that fix.
 
 ## Performance
 
@@ -87,13 +88,18 @@ Baseline and candidate ran alternately on the same Mac.
 | CPU while idle, headless | | 0.0028% | 0.0027% | 48 s |
 | Full app, idle CPU | 0.1% | 0.020% | 0.017% | 210 s, both at once |
 | Full app, idle memory | 30 MiB | 21.1 MiB | 19.7 MiB | 210 s, both at once |
+| Shortcut to panel on screen, p50 / p95 | 30 ms at p95 | not measured | 17.1 / 22.6 ms | 100 |
+| Full app, memory after heavy use | 40 MiB | not measured | 38.9 MiB | 60 s soak |
+| Full app, CPU during heavy use | | not measured | 26.7% | 60 s soak |
+| Full app, CPU after heavy use | 0.1% | not measured | 0.018% | 16 s |
 
 - **The refresh is slower on purpose.** Fresh metadata costs about 14 ms. It runs in the background, and only after an application folder changes.
 - **Idle CPU is higher than the 0.0011% recorded in Phase II for both builds.** Almost all of it came from one 30-second window that cost both the same. A separate 330-second run of the new build measured 0.030% and 19.8 MiB.
-- **Memory does not grow.** It stayed level over 1,800 refreshes.
+- **Refreshing the catalog does not grow memory.** It stayed level over 1,800 refreshes.
 - The 95th percentile for query to results is limited by the test's 2 ms polling interval.
 - The first baseline catalog load after a pause took up to 317 ms. System file caches were not controlled.
-- Shortcut-to-panel time and memory after heavy use of the full app were not measured, because they need the desktop suite.
+- **The desktop figures have no paired baseline.** The baseline build was not run through the desktop suite. For comparison, Phase II recorded a shortcut p95 of 28.1 ms and 35 to 38 MiB after heavy use.
+- **Memory after heavy use is just above the Phase II range** and close to its limit, from one run. It was read about 16 seconds after the soak ended, so later settling was not observed.
 
 ## What has been verified
 
@@ -103,13 +109,14 @@ Baseline and candidate ran alternately on the same Mac.
 | Load order, refresh, queued Return | Tested with controlled providers. Safari and System Settings also checked with the real catalog and index |
 | Safari's path and icon | Path matches Launch Services. The icon has no alias badge |
 | Opening an application through a hidden link | Verified with a small test application |
-| Opening Safari and System Settings from Invoke | **Not verified** |
+| Opening System Settings from Invoke | Verified from closed: `settings`, then Return at once |
+| Opening Safari from Invoke | Verified with Safari already running, so Invoke brought it to the front. Starting it from closed was not observed |
 | Explicit path, filename, and content search | Tested. `SettingsPlaceholder.app` is still reachable by path |
 | Development signing, login item, permissions | Not touched |
 
 The installed copy in Applications was built on 2026-12-20, before this work. Every build carries version 1.0 (1), so its exact source revision cannot be told from the bundle. It was not running and was not changed.
 
-To finish the desktop checks, leave the Mac alone for about four minutes and run these. They take the keyboard, use a separate copy of Invoke, and open Safari and System Settings, quitting them afterward if they were not already running.
+To repeat the panel and desktop checks, leave the Mac alone for about three minutes and run these. They take the keyboard, use a separate copy of Invoke, and open Safari and System Settings, quitting them afterward if they were not already running.
 
 ```sh
 Scripts/qualify.sh --interface
@@ -147,6 +154,5 @@ Campaign I needed no preparation for this beyond `identifier` on a result.
 
 ## Next
 
-1. Run the desktop checks above.
-2. Campaign II.
-3. Decide whether Screen Saver or other CoreServices items should return by name.
+1. Campaign II.
+2. Decide whether Screen Saver or other CoreServices items should return by name.

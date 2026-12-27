@@ -101,7 +101,7 @@ extension Qualification {
             var reasons: [String: ApplicationCatalog.Candidate.Outcome] = [:]
             let apps = Self.catalog(fixture, ["broken"]) { reasons[URL(fileURLWithPath: $0.entry).lastPathComponent] = $0.outcome }
             try require(apps.map(\.name) == ["Good"], "\(apps.map(\.name))")
-            try require(reasons == ["Good.app": .published, "Hollow.app": .excluded(.noExecutable),
+            try require(reasons == ["Good.app": .published, "Hollow.app": .excluded(.noExecutable), ".Update.app": .excluded(.hidden), "Concealed.app": .excluded(.hidden),
                                     "Empty.app": .excluded(.unreadable), "Stale.app": .excluded(.unreadable)], "\(reasons)")
         }
         test("hidden links, plain links, and Finder aliases lead to one application each") {

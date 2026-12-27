@@ -14,6 +14,7 @@ enum ApplicationCatalog {
     }
 
     enum Exclusion: String {
+        case hidden = "it is hidden"
         case unreadable = "not a readable application bundle"
         case noExecutable = "its executable is missing"
         case backgroundOnly = "it declares that it never shows an interface"
@@ -106,6 +107,10 @@ enum ApplicationCatalog {
                 // hidden in /Applications. Other hidden items are hidden on purpose.
                 let hidden = values?.isHidden == true && !(named && link && !item.lastPathComponent.hasPrefix("."))
                 if (named || hidden) && values?.isDirectory == true { items.skipDescendants() }
+                if hidden, named {
+                    observe?(Candidate(entry: item.path, resolved: item.path, identifier: metadata(item)["CFBundleIdentifier"] as? String,
+                                       outcome: .excluded(.hidden)))
+                }
                 guard !hidden, named || link || values?.isAliasFile == true else { continue }
                 var target = item.resolvingSymlinksInPath()
                 if values?.isAliasFile == true,

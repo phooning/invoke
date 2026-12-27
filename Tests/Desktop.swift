@@ -178,6 +178,20 @@ import Carbon
             try require(!visible && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder", "the previous application came back")
         }
         try await takeFront()
+        await test("Safari and System Settings open from their everyday names") {
+            for (query, identifier) in [("safari", "com.apple.Safari"), ("settings", "com.apple.systempreferences")] {
+                let running = !NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty
+                try await takeFront()
+                try await summon()
+                for character in query { key(0, String(character)) }
+                key(36, "\r")
+                let opened = await until(10) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == identifier }
+                // Quit only what this test started.
+                if !running { NSRunningApplication.runningApplications(withBundleIdentifier: identifier).forEach { $0.terminate() } }
+                try require(opened, "\(query) opened \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing")")
+            }
+        }
+        try await takeFront()
         await test("shortcut to on-screen panel, as seen by the window server") {
             var samples: [Double] = []
             for _ in 0..<100 {

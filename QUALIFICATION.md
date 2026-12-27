@@ -1,6 +1,6 @@
 # Invoke qualification
 
-The tables below are the original Phase II results from a normal desktop session. See [PHASE-II.1.md](PHASE-II.1.md) for qualification of the current revision and its blockers.
+The tables below are the original Phase II results from a normal desktop session. See [CAMPAIGN-I.md](CAMPAIGN-I.md) for qualification of the current revision and its open items, and [PHASE-II.1.md](PHASE-II.1.md) for signing.
 
 Measured on 2026-12-19 on an Apple M5 Mac with 16 GB (Mac17,2), macOS 27.2.1 (26B131), Xcode 27.3, Swift 6.4.4, optimized arm64 builds, and two displays. Phase I was rebuilt and measured again on the same day, because its original figures came from a restricted session.
 
@@ -40,6 +40,7 @@ How to read these:
 | A and B: logic, providers, file operations | `Scripts/qualify.sh` | 69 passed |
 | B: load | `Scripts/qualify.sh --stress` | 4 passed |
 | B: real Spotlight index | `Scripts/qualify.sh --indexed` | 1 passed |
+| B: catalog time and memory, one process per run | `Scripts/qualify.sh --catalog` | see [CAMPAIGN-I.md](CAMPAIGN-I.md) |
 | C: live panel inside a test process | `Scripts/qualify.sh --interface` | 16 passed |
 | D: Release app driven from outside | `Scripts/qualify.sh --desktop` | 10 passed |
 | E: desktop soak | `Scripts/qualify.sh --desktop --soak 60` | 121 sessions, 1,150 edits |
@@ -49,6 +50,18 @@ How to read these:
 The desktop commands build the app with the identifier `com.asynthetic.invoke.qualification` and Control–Shift–Space, so an installed copy and its settings are not used. They need an existing Accessibility grant for the terminal and stop without one. They take the keyboard, so leave the Mac alone while they run.
 
 The file operation suite mounts a small temporary disk image and puts one uniquely named fixture in the Trash, which it then removes.
+
+## Explaining a search result
+
+```sh
+Scripts/qualify.sh --explain settings
+Scripts/qualify.sh --explain --application com.apple.Safari
+Scripts/qualify.sh --explain --corpus
+```
+
+The first form shows every publication for a query, before and after the catalog loads, with what Return would open, provider counts, and the match, tier, cost, and location of each leading row. The second shows whether Launch Services knows an application, how it is classified, and what discovery did with it. The third prints one JSON object per expected query and names neither files nor third-party applications. All three run the production catalog, ranking, and controller. They print to the terminal only, and the first two include local paths. Quote a query that contains spaces.
+
+`Tests/Corpus.swift` lists the expected applications and queries. Write new entries from what a person expects, not from what the catalog returns.
 
 ## Phase II.1 desktop checklist
 

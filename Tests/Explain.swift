@@ -107,11 +107,11 @@ import AppKit
 
     // MARK: Corpus
 
-    // One JSON object per query. Names and paths of the user's own files are left out.
+    // One JSON object per query. The user's files and third-party applications are not named.
     static func corpus() async {
         func summary(_ row: SearchResult?) -> Any {
             guard let row else { return NSNull() }
-            guard row.kind == .application else { return ["kind": "\(row.kind)"] }
+            guard row.kind == .application, row.identifier?.hasPrefix("com.apple.") == true else { return ["kind": "\(row.kind)"] }
             return ["kind": "application", "name": row.name, "path": short(row.detail)]
         }
         let controller = SearchController()

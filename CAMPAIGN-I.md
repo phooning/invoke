@@ -20,18 +20,18 @@ Two more defects surfaced along the way:
 
 ## What changed
 
-**Discovery.** Links to applications count even when hidden. Other hidden items are still skipped. In CoreServices, only Apple's own `Applications` folder is scanned, plus Finder. Spotlight's internal-file marker supports that line exactly: it is set on all 132 other bundles there and on none of the 12 in `Applications` or on Finder.
+**Discovery.** A hidden link counts only when it leads to an application of macOS, as Safari's does. Everything else that is hidden is skipped. In CoreServices, only Apple's own `Applications` folder is scanned, plus Finder. Spotlight's internal-file marker supports that line exactly: it is set on all 132 other bundles there and on none of the 12 in `Applications` or on Finder.
 
 **Classification.** A bundle is left out if its metadata is unreadable, the executable it names is missing, or it declares `LSBackgroundOnly` without `LSUIElement`. OneDrive declares both and is a normal menu bar app, so `LSBackgroundOnly` alone would be the wrong rule. On this Mac the rules remove one item from the application folders, a URL handler with no interface.
 
 **Names.** System Settings declares `Settings`, `Preferences`, and `System Preferences` in `CFBundleAlternateNames`. Invoke now reads that key, so there is no alias table to maintain. Thirteen other system apps on this Mac use it too, which is why `system profiler` now finds System Information.
 
-**Ranking.** The tiers are unchanged, with two adjustments:
+**Ranking.** The existing tiers are unchanged, with two adjustments:
 
 - A bundle identifier no longer counts as a name prefix. Before, `dev` selected Zed (`dev.zed.Zed`) above a folder named `dev`, and `us` selected Zoom.
-- One swapped pair of letters, such as `safrai`, finds an application below every filename match. Other spelling mistakes are not handled.
+- One swapped pair of letters, such as `safrai`, finds an application below every filename match, in a new last tier. Other spelling mistakes are not handled.
 
-**Publication.** An ordinary query has no answer until applications are known. A catalog refresh ranks the same query again without a new generation, so a queued Return survives. The 150 ms deadline is unchanged.
+**Publication.** An ordinary query has no answer until applications are known. A catalog refresh ranks the same query again without a new generation, so a queued Return survives. The 150 ms deadline is unchanged. If applications have not loaded after three seconds, the panel says so instead of searching forever.
 
 **Metadata.** Foundation's `Bundle` keeps the first metadata it reads until the process exits. An app updated in place kept its old name, and one seen halfway through an install would have stayed excluded. Metadata is now read fresh each time.
 
@@ -57,17 +57,41 @@ The full record is in [before](Qualification/campaign-i-before.jsonl) and [after
 
 | Suite | Baseline | Now |
 | --- | --- | --- |
-| Core | 75 passed | 100 passed |
-| Load | passed once, failed once | passed twice |
+| Core | 75 passed | 106 passed |
+| Load | passed once, failed once | passed every time |
 | Spotlight index | passed | passed |
-| Live panel | 6 failures | 19 passed on an idle Mac |
+| Live panel | 6 failures | 19 passed on an idle Mac, before the closure review |
 | Release and Debug builds | not built | succeed |
-| Desktop | not run | 11 passed |
-| Desktop soak, 60 s | not run | completed, 123 sessions and 1,177 edits |
+| Desktop | not run | 11 passed, before the closure review |
+| Desktop soak, 60 s | not run | completed, 123 sessions and 1,177 edits, before the closure review |
 
-No existing assertion was changed. Putting five of the original defects back one at a time made the new tests fail each time.
+No assertion that existed before this campaign was changed. Putting five of the original defects back one at a time made the new tests fail each time.
 
 The live panel suite needs the keyboard focus, so using the Mac during a run makes it fail in varying places. Of five earlier runs after the Trash fix, one passed completely, and four failed while the Mac was in use. One of those crashed because a test helper asked an empty table for a row. The same crash was reproduced in isolation, and the helper was fixed. The final run, with the fixed helper and the Mac left alone, passed completely. It is the only run since that fix.
+
+## Closure review
+
+Each point was tested against the code as it stood after the desktop runs. The new tests failed on that code first, except the last, which covers new behavior.
+
+| Point | Finding | Kind |
+| --- | --- | --- |
+| Swapped letters ranked above weak filename matches | Both were in tier 6, and the swap cost less. Swaps now have tier 7. An application whose letters also fit in order keeps its better match. In the running app the ordinary file providers only return names that contain the query or start with it, so this could not yet be seen on screen. | Defect in `Ranking` |
+| An old catalog could answer after a new one | The last answer was always the newest, but not every answer before it. If the main thread was busy, a ranking of the replaced catalog arrived after the new one was installed and was marked complete, so a queued Return could open "Safari Notes" when Safari was already known. | Defect, needs a refresh within milliseconds of Return |
+| Files completing during a re-ranking | The same effect, when the Spotlight answer arrived between the new catalog and its ranking. | Defect, same window |
+| Hidden links | Any hidden `.app` link was let through, including one that a person hid. | Policy narrowed |
+| Blocked first discovery | See below. | Defensive improvement |
+
+**Refresh order.** Query generations could not close the gap, because a refresh keeps the generation on purpose. Each catalog now has a revision, and a ranking of an older one is dropped. Removing either half of the fix makes its own test fail. The tests hold the main thread so that the messages arrive in the wrong order every time.
+
+**Hidden links.** The rule looks at where the link leads, not at the protected flag that macOS sets on Safari's link. If another Mac lacked that flag, a rule based on it would lose Safari again. The cost is small: a person's hidden link to a macOS application that is already listed changes nothing, and its name is not searchable. The tests cover links to macOS applications, a person's links to their own application by three routes, dotted names, missing targets, a loop, a folder, and a plain file. One expectation written earlier in this campaign, that any hidden link counts, was replaced by this rule.
+
+**Blocked first discovery.** Discovery waits on the file system, which cannot be interrupted, so a second attempt would block too. Offering files, or only the folders read so far, could put a folder or a lesser application where the right one belongs. Neither was done. After three seconds, one timer shows "Applications are still loading. Use f to search files." It offers no rows, so Return does nothing. Path, `f`, and `rg` searches work, and ordinary queries recover when discovery finishes. This was tested with a controlled provider, not with a real unresponsive server.
+
+**Left alone.** CoreServices is still not scanned beyond Apple's `Applications` folder and Finder. Screen Saver, VoiceOver, Screen Time, and Software Update belong to the typed destinations of Campaign II. No memory work was done on the strength of one 38.9 MiB reading.
+
+**Cost.** Four alternating runs of the catalog and two of the load suite showed no slowdown against the code before the review: refresh p50 20.9 to 22.1 ms against 21.5 to 23.1 ms, and ranking p50 0.54 ms for both.
+
+The live panel and desktop suites compile but have not been run since these changes.
 
 ## Performance
 
@@ -126,8 +150,8 @@ Scripts/qualify.sh --desktop --soak 60
 
 ## Known limits
 
-- **Some CoreServices items can no longer be launched by name.** They include Screen Saver, VoiceOver, Screen Time, Installer, Certificate Assistant, and Software Update. They remain reachable by path. An alias in `~/Applications` brings one back.
-- While the catalog loads, ordinary queries show no files either. Path, `f`, and `rg` searches are unaffected. If an application folder stopped responding, ordinary queries would keep waiting.
+- **Some CoreServices items can no longer be launched by name**, until Campaign II. They include Screen Saver, VoiceOver, Screen Time, Installer, Certificate Assistant, and Software Update. They remain reachable by path. An alias in `~/Applications` brings one back.
+- While the catalog loads, ordinary queries show no files either. Path, `f`, and `rg` searches are unaffected. If an application folder, or a server that a link in one points to, stops responding before the first catalog has loaded, ordinary queries return nothing until it answers or Invoke restarts without it. The panel says so after three seconds. If it happens later, the last catalog stays in use and new applications are not noticed.
 - A visible weak match can be opened by Return before Spotlight has finished, as before. Only a Return pressed before any rows appear waits for the providers.
 - An app that changes its *localized* name in an update keeps the old one until Invoke restarts.
 
@@ -154,5 +178,5 @@ Campaign I needed no preparation for this beyond `identifier` on a result.
 
 ## Next
 
-1. Campaign II.
-2. Decide whether Screen Saver or other CoreServices items should return by name.
+1. Run the live panel and desktop suites again. If Safari is closed beforehand, the desktop suite also covers starting it from closed.
+2. Campaign II, including Screen Saver, VoiceOver, Screen Time, and Software Update as typed destinations.

@@ -200,6 +200,19 @@ extension Qualification {
             try require(Ranking.ranked([safari, Self.folder("/x/my safrai notes")], for: "safrai").first?.kind == .directory)
             for other in ["asf", "asfrai", "safarx", "sarafi", "safariii"] { try require(Ranking.ranked(apps, for: other).isEmpty, other) }
         }
+        test("a swapped pair ranks below even the weakest filename match") {
+            let safari = Self.identified("Safari", "com.apple.Safari")
+            // The letters of "safrai" are scattered through these names in order.
+            let files = ["safari-trail", "x safari trail", "sa_fr__a_i"].map { Self.folder("/x/\($0)") }
+            for file in files {
+                for rows in [[safari, file], [file, safari]] {
+                    try require(Ranking.ranked(rows, for: "safrai").map(\.id) == [file.id, safari.id], file.name)
+                }
+            }
+            // An application whose letters fit as typed is not demoted for also fitting as a swap.
+            let echo = Self.identified("Ababab", "test.echo")
+            try require(Ranking.ranked([Self.folder("/x/b-a-a-b"), echo], for: "baab").first == echo)
+        }
         test("explained matches agree with the published order") {
             let apps = ApplicationCatalog.discover(token: Cancellation())
             for query in ["s", "set", "mon", "system", "code", "safrai"] {

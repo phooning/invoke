@@ -181,8 +181,13 @@ enum Ranking {
         if initials.count > 1, fold(initials).hasPrefix(needle) {
             return Match(tier: app ? 3 : 5, cost: 30)
         }
-        // Weaker than any filename match, so a typo only decides when nothing fits as typed.
-        if app, transposed(name, needle) { return Match(tier: 6, cost: 40) }
+        if let match = scattered(name, needle: needle, app: app) { return match }
+        // A tier of its own, below every filename match, so a typo only decides when nothing fits as typed.
+        return app && transposed(name, needle) ? Match(tier: 7, cost: 0) : nil
+    }
+
+    // Every letter in order, with gaps.
+    private static func scattered(_ name: String, needle: String, app: Bool) -> Match? {
         var pending = needle[...]
         var position = 0
         var start: Int?
